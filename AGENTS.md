@@ -28,3 +28,14 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## ExposeMap architecture and anti-slop boundaries
+- Preserve TanStack Start routing, React, TypeScript and SSR-safe module boundaries; this keeps the frontend portable to later public SSR work.
+- Keep Place, Organization, Review, Vote, GeoProvider and repository interfaces in the domain layer, independent of presentation; future spatial repositories can replace the fixture without changing models.
+- Keep fictional records isolated in a development-only fixture and never seed or persist them; demonstration content cannot become real-world claims.
+- Load MapLibre dynamically after hydration with its explicit Vite worker URL, and preserve basemap attribution; server evaluation must not touch browser APIs.
+- Share map/list selection within the exploration screen, and keep votes/form drafts in component memory only; this foundation must not imply durable submissions.
+- Use existing accessible buttons/dialogs, semantic global tokens, keyboard focus and mobile map/list controls; avoid one-off styling and inaccessible bespoke primitives.
+- Do not add dashboards, marketing sections, hero imagery, gradients, glass, decorative blobs, fake counters or pill overload; this is a compact cartographic consumer experience.
+- Keep all prototype content noindex; public indexing requires genuine records and production SSR validation.
+- Do not implement backend, authentication, AI, paid services or third-party skill execution in this foundation; later integrations need explicit scope.

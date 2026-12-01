@@ -10,6 +10,12 @@ export const getRouter = () => {
     routeTree,
     context: { queryClient },
     scrollRestoration: true,
+    defaultErrorComponent: ({ error }) => (
+      <div role="alert" className="empty-state">
+        <h1>ExposeMap couldn’t load this page</h1>
+        <p>{error instanceof Error ? error.message : "Please try again."}</p>
+      </div>
+    ),
     // Lets Query own freshness; set caching defaults on the QueryClient, not the router.
     defaultPreloadStaleTime: 0,
   });
