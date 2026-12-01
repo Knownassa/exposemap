@@ -1,8 +1,6 @@
 import { deleteCookie, getCookie, getRequest, setCookie } from "@tanstack/react-start/server";
-import { extractNeonAuthCookies } from "@neon/auth/server";
 
 import { serverEnv } from "./env";
-import { getManagedAuth } from "./neon-auth";
 import {
   createSessionRecord,
   findManagedViewer,
@@ -12,14 +10,24 @@ import {
 } from "./repositories/users";
 import type { Viewer } from "@/domain/types";
 
-export const SESSION_COOKIE = "exposemap_session";
+/**
+ * The session cookie name lives in a function rather than a module-level
+ * constant. TanStack Start can evaluate this module from parallel server
+ * function imports during a cold start; keeping every binding lazy avoids a
+ * temporal-dead-zone read on the shared module instance.
+ */
+function sessionCookieName(): string {
+  return "exposemap_session";
+}
 
-const COOKIE_OPTIONS = {
-  httpOnly: true,
-  sameSite: "lax" as const,
-  secure: serverEnv.cookieSecure,
-  path: "/",
-};
+function cookieOptions() {
+  return {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure: serverEnv.cookieSecure,
+    path: "/",
+  };
+}
 
 export class AuthRequiredError extends Error {
   constructor(message = "Sign in to continue.") {
@@ -37,8 +45,8 @@ export class ForbiddenError extends Error {
 
 export async function startUserSession(userId: string): Promise<CreatedSession> {
   const session = await createSessionRecord(userId, serverEnv.sessionDays);
-  setCookie(SESSION_COOKIE, session.token, {
-    ...COOKIE_OPTIONS,
+  setCookie(sessionCookieName(), session.token, {
+    ...cookieOptions(),
     maxAge: serverEnv.sessionDays * 24 * 60 * 60,
     expires: session.expiresAt,
   });
@@ -46,20 +54,24 @@ export async function startUserSession(userId: string): Promise<CreatedSession> 
 }
 
 export async function endCurrentSession(): Promise<void> {
-  const token = getCookie(SESSION_COOKIE);
+  const name = sessionCookieName();
+  const token = getCookie(name);
   if (token) await revokeSessionToken(token);
-  deleteCookie(SESSION_COOKIE, COOKIE_OPTIONS);
+  deleteCookie(name, cookieOptions());
 }
 
-export function getManagedSessionAuth() {
+/** Managed (Neon) auth is optional and loaded lazily to keep cold starts cheap. */
+export async function getManagedSessionAuth() {
+  const { extractNeonAuthCookies } = await import("@neon/auth/server");
   if (!extractNeonAuthCookies(getRequest().headers)) return null;
+  const { getManagedAuth } = await import("./neon-auth");
   return getManagedAuth();
 }
 
 export async function getCurrentViewer(): Promise<Viewer | null> {
-  const token = getCookie(SESSION_COOKIE);
+  const token = getCookie(sessionCookieName());
   if (token) return resolveSessionToken(token);
-  const session = await getManagedSessionAuth()?.getSession();
+  const session = await (await getManagedSessionAuth())?.getSession();
   return session?.data?.user ? findManagedViewer(session.data.user.id) : null;
 }
 

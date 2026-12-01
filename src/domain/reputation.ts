@@ -24,12 +24,7 @@ export const DEFAULT_REPUTATION_CONFIG: ReputationConfig = {
 
 /** Reputation classification result */
 export type ReputationClassification =
-  | "excellent"
-  | "good"
-  | "mixed"
-  | "poor"
-  | "very-poor"
-  | "insufficient";
+  "excellent" | "good" | "mixed" | "poor" | "very-poor" | "insufficient";
 
 /** Reputation token mapping */
 export interface ReputationTokens {
@@ -79,40 +74,32 @@ export const REPUTATION_TOKENS: Record<ReputationClassification, ReputationToken
   },
 };
 
+/**
+ * Classify a reputation from an average rating and eligible review count.
+ * Exact numeric comparisons are used; display rounding never changes the band.
+ */
+export function classifyRating(
+  averageRating: number | null,
+  reviewCount: number,
+  config: ReputationConfig = DEFAULT_REPUTATION_CONFIG,
+): ReputationClassification {
+  if (!reviewCount || reviewCount < config.minReviewsForPlaceTheme || averageRating === null) {
+    return "insufficient";
+  }
+  if (averageRating >= config.excellentThreshold) return "excellent";
+  if (averageRating >= config.goodThreshold) return "good";
+  if (averageRating >= config.mixedThreshold) return "mixed";
+  if (averageRating >= config.poorThreshold) return "poor";
+  return "very-poor";
+}
+
 /** Classify a place's reputation based on its reviews */
 export function classifyReputation(
   place: Place,
   config: ReputationConfig = DEFAULT_REPUTATION_CONFIG,
 ): { classification: ReputationClassification; tokens: ReputationTokens } {
-  const reviewCount = place.reviewCount ?? 0;
-  const averageRating = place.averageRating ?? null;
-
-  // If no reviews or insufficient data
-  if (reviewCount < config.minReviewsForPlaceTheme || averageRating === null) {
-    return {
-      classification: "insufficient",
-      tokens: REPUTATION_TOKENS.insufficient,
-    };
-  }
-
-  // Determine classification based on average rating
-  let classification: ReputationClassification;
-  if (averageRating >= config.excellentThreshold) {
-    classification = "excellent";
-  } else if (averageRating >= config.goodThreshold) {
-    classification = "good";
-  } else if (averageRating >= config.mixedThreshold) {
-    classification = "mixed";
-  } else if (averageRating >= config.poorThreshold) {
-    classification = "poor";
-  } else {
-    classification = "very-poor";
-  }
-
-  return {
-    classification,
-    tokens: REPUTATION_TOKENS[classification],
-  };
+  const classification = classifyRating(place.averageRating, place.reviewCount ?? 0, config);
+  return { classification, tokens: REPUTATION_TOKENS[classification] };
 }
 
 /** Calculate detailed reputation statistics */
@@ -134,9 +121,7 @@ export function calculateReputationStats(
   reviews: Review[],
   config: ReputationConfig = DEFAULT_REPUTATION_CONFIG,
 ): ReputationStats {
-  const publishedReviews = reviews.filter(
-    (review) => review.status === "published",
-  );
+  const publishedReviews = reviews.filter((review) => review.status === "published");
 
   const totalReviews = publishedReviews.length;
   const ratingDistribution: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
@@ -160,17 +145,13 @@ export function calculateReputationStats(
     }
   }
 
-  const positivePercentage =
-    totalReviews > 0 ? (positiveCount / totalReviews) * 100 : 0;
-  const mixedPercentage =
-    totalReviews > 0 ? (mixedCount / totalReviews) * 100 : 0;
-  const negativePercentage =
-    totalReviews > 0 ? (negativeCount / totalReviews) * 100 : 0;
+  const positivePercentage = totalReviews > 0 ? (positiveCount / totalReviews) * 100 : 0;
+  const mixedPercentage = totalReviews > 0 ? (mixedCount / totalReviews) * 100 : 0;
+  const negativePercentage = totalReviews > 0 ? (negativeCount / totalReviews) * 100 : 0;
 
   const averageRating =
     totalReviews > 0
-      ? publishedReviews.reduce((sum, review) => sum + review.rating, 0) /
-        totalReviews
+      ? publishedReviews.reduce((sum, review) => sum + review.rating, 0) / totalReviews
       : null;
 
   return {
@@ -183,9 +164,27 @@ export function calculateReputationStats(
     mixedPercentage,
     negativePercentage,
     ratingDistribution,
-    hasSufficientFeedback:
-      totalReviews >= config.minReviewsForPlaceTheme,
+    hasSufficientFeedback: totalReviews >= config.minReviewsForPlaceTheme,
   };
+}
+
+/**
+ * Place-wide theming from real review statistics. A majority of negative
+ * experiences (1–2 stars) can escalate the band, but only once the place has
+ * enough eligible reviews; a single popular complaint never turns a place red.
+ */
+export function classifyReputationStats(
+  stats: ReputationStats,
+  config: ReputationConfig = DEFAULT_REPUTATION_CONFIG,
+): { classification: ReputationClassification; tokens: ReputationTokens } {
+  let classification = classifyRating(stats.averageRating, stats.totalReviews, config);
+  if (classification !== "insufficient" && stats.negativePercentage > 50) {
+    classification =
+      stats.averageRating !== null && stats.averageRating >= config.mixedThreshold
+        ? "poor"
+        : "very-poor";
+  }
+  return { classification, tokens: REPUTATION_TOKENS[classification] };
 }
 
 /** Determine if a place has predominantly negative reputation */
@@ -206,8 +205,9 @@ export function getReputationLabel(
   if (classification === "insufficient") {
     return `${stats.totalReviews} reviews`;
   }
-  return `${classification.charAt(0).toUpperCase() +
-    classification.slice(1)} (${stats.averageRating?.toFixed(1) ?? "N/A"})`;
+  return `${
+    classification.charAt(0).toUpperCase() + classification.slice(1)
+  } (${stats.averageRating?.toFixed(1) ?? "N/A"})`;
 }
 
 /** Get the reputation subtitle/text */
@@ -218,8 +218,15 @@ export function getReputationSubtitle(
   if (classification === "insufficient") {
     return `Limited feedback — ${stats.totalReviews} published review${stats.totalReviews !== 1 ? "s" : ""}`;
   }
-  const positiveLabel = stats.positivePercentage > 0 ? `${stats.positivePercentage.toFixed(0)}% positive` : "No positive reviews";
-  const mixedLabel = stats.mixedPercentage > 0 ? `${stats.mixedPercentage.toFixed(0)}% mixed` : "No mixed reviews";
-  const negativeLabel = stats.negativePercentage > 0 ? `${stats.negativePercentage.toFixed(0)}% negative` : "No negative reviews";
+  const positiveLabel =
+    stats.positivePercentage > 0
+      ? `${stats.positivePercentage.toFixed(0)}% positive`
+      : "No positive reviews";
+  const mixedLabel =
+    stats.mixedPercentage > 0 ? `${stats.mixedPercentage.toFixed(0)}% mixed` : "No mixed reviews";
+  const negativeLabel =
+    stats.negativePercentage > 0
+      ? `${stats.negativePercentage.toFixed(0)}% negative`
+      : "No negative reviews";
   return `${positiveLabel} | ${mixedLabel} | ${negativeLabel}`;
 }

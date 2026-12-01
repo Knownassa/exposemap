@@ -11,7 +11,7 @@ export const Route = createFileRoute("/explore")({
     buildPageHead({
       title: "Explore Places & Real Reviews | ExposeMap",
       description: loaderData
-        ? `Explore ${loaderData.coverage.placeCount} places in central Bloomsbury, London, with ${loaderData.coverage.publishedReviewCount} independent community reviews and OpenStreetMap source attribution.`
+        ? `Explore ${loaderData.coverage.placeCount} real places with ${loaderData.coverage.publishedReviewCount} independent community reviews, reputation signals and OpenStreetMap source attribution.`
         : "Explore places and independent community reviews on ExposeMap.",
       path: "/explore",
       baseUrl: publicBaseUrl(),

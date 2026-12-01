@@ -116,7 +116,7 @@ export const signInFn = createServerFn({ method: "POST" })
 
 export const signOutFn = createServerFn({ method: "POST" }).handler(async () => {
   const { endCurrentSession, getManagedSessionAuth } = await import("@/backend/auth");
-  await getManagedSessionAuth()?.signOut();
+  await (await getManagedSessionAuth())?.signOut();
   await endCurrentSession();
   return { ok: true as const, data: { signedOut: true } };
 });
@@ -144,7 +144,7 @@ export const deleteAccountFn = createServerFn({ method: "POST" })
     if (!limit.allowed) {
       return { ok: false as const, message: "Too many attempts. Try again later." };
     }
-    const managed = getManagedSessionAuth();
+    const managed = await getManagedSessionAuth();
     const session = await managed?.getSession();
     const managedViewer = session?.data?.user
       ? await users.findManagedViewer(session.data.user.id)

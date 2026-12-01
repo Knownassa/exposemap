@@ -4,16 +4,17 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  ArrowUpRight,
   Flag,
   MapPin,
   PencilLine,
+  Share2,
   ShieldCheck,
   Star,
   Trash2,
   UserRound,
 } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -27,6 +28,7 @@ import {
 import { Header } from "./header";
 import { WriteReview } from "./write-review";
 import { MapView } from "./map-view";
+import { MarkerIcon } from "./marker-icon";
 import { ReportDialog } from "./report-dialog";
 import { CorrectionDialog } from "./correction-dialog";
 import { useAuth } from "./auth-context";
@@ -34,7 +36,7 @@ import { useLiveReviews } from "./use-live-reviews";
 import type { Place, Review, ReviewStatus, Viewer } from "@/domain/types";
 import type { ReviewSort } from "@/domain/reviews";
 import { sortReviews } from "@/domain/reviews";
-import { calculateReputationStats, classifyReputation, REPUTATION_TOKENS } from "@/domain/reputation";
+import { calculateReputationStats, classifyReputationStats } from "@/domain/reputation";
 import { deleteReviewFn, voteFn } from "@/api/reviews";
 
 export interface PlacePageData {
@@ -53,6 +55,22 @@ function formatDate(value: string): string {
     : date.toLocaleDateString("en-GB", { year: "numeric", month: "short", day: "numeric" });
 }
 
+function sentimentOf(rating: number): { key: "positive" | "mixed" | "negative"; label: string } {
+  if (rating >= 4) return { key: "positive", label: "Positive experience" };
+  if (rating === 3) return { key: "mixed", label: "Mixed experience" };
+  return { key: "negative", label: "Negative experience" };
+}
+
+function Stars({ value }: { value: number }) {
+  return (
+    <div className="review-stars" aria-label={`${value} out of 5 stars`}>
+      {[1, 2, 3, 4, 5].map((star) => (
+        <Star key={star} className={star <= value ? "fill-primary" : ""} aria-hidden="true" />
+      ))}
+    </div>
+  );
+}
+
 export function PlaceDetail({ data }: { data: PlacePageData }) {
   const router = useRouter();
   const { viewer, openAuth, isModerator } = useAuth();
@@ -69,6 +87,7 @@ export function PlaceDetail({ data }: { data: PlacePageData }) {
   const [voteError, setVoteError] = useState("");
   const [deleteError, setDeleteError] = useState("");
   const [votingId, setVotingId] = useState<string | null>(null);
+  const [shareStatus, setShareStatus] = useState("");
 
   useEffect(() => {
     setReviews(data.reviews);
@@ -132,399 +151,525 @@ export function PlaceDetail({ data }: { data: PlacePageData }) {
     await router.invalidate();
   }
 
-  const reputationStats = useMemo(() => calculateReputationStats(reviews), [reviews]);
-  const { classification: reputationClassification } = useMemo(
-    () => classifyReputation(place, { minReviewsForPlaceTheme: 5, excellentThreshold: 4.5, goodThreshold: 3.5, mixedThreshold: 2.5, poorThreshold: 2.0, veryPoorThreshold: 1.0 }),
-    [place],
-  );
-  const reputationTokens = REPUTATION_TOKENS[reputationClassification];
-  const ratingCount = reviews.length;
-  const average =
-    ratingCount > 0 ? reviews.reduce((sum, review) => sum + review.rating, 0) / ratingCount : null;
+  async function sharePlace() {
+    const url = typeof window !== "undefined" ? window.location.href : "";
+    try {
+      if (typeof navigator !== "undefined" && navigator.share) {
+        await navigator.share({ title: place.name, url });
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      setShareStatus("Link copied to the clipboard.");
+    } catch {
+      setShareStatus("Could not copy the link. You can copy it from the address bar.");
+    }
+  }
+
+  const stats = useMemo(() => calculateReputationStats(reviews), [reviews]);
+  const { classification, tokens } = useMemo(() => classifyReputationStats(stats), [stats]);
+  const ratingCount = stats.totalReviews;
+  const average = stats.averageRating;
+
+  const reputationLabel =
+    classification === "very-poor"
+      ? "Very poor"
+      : classification.charAt(0).toUpperCase() + classification.slice(1);
+
+  const reputationStyle = {
+    "--rep-accent": tokens.accent,
+    "--rep-surface": tokens.tintedSurface,
+    "--rep-border": `${tokens.accent}55`,
+  } as React.CSSProperties;
 
   return (
-    <>
+    <div className="place-page">
       <Header onWrite={() => setWriting(true)} />
-      <main className="detail-main">
+      <main className="place-main" style={reputationStyle}>
         <Link to="/explore" className="back-link">
-          <ArrowLeft size={16} />
+          <ArrowLeft size={15} aria-hidden="true" />
           Back to explore
         </Link>
-        <div className="detail-layout">
-          <section>
-            <div className="place-heading" style={{ borderColor: reputationTokens.accent }}>
-              <div className="eyebrow" style={{ color: reputationTokens.accent }}>
+
+        <header className="place-hero">
+          <div className="hero-grid">
+            <div>
+              <p className="place-eyebrow">
+                <MarkerIcon category={place.category} size={14} />
                 {place.categoryLabel}
-                {place.source.provider === "openstreetmap" ? " · OpenStreetMap import" : ""}
-              </div>
-              <h1>{place.name}</h1>
-              <p className="text-muted-foreground">
-                {place.address ? `${place.address} · ` : ""}
-                {place.locality ?? "Address unavailable"}
+                {place.source.provider === "openstreetmap" ? " · OpenStreetMap" : ""}
               </p>
-              <div className="rating-line">
+              <h1>{place.name}</h1>
+              <p className="place-sub">
+                <span>
+                  <MapPin aria-hidden="true" />
+                  {place.address ?? place.locality ?? "Address unavailable"}
+                  {place.postcode ? `, ${place.postcode}` : ""}
+                </span>
+                {place.website && (
+                  <span>
+                    <ArrowUpRight aria-hidden="true" />
+                    <a href={place.website} target="_blank" rel="noopener noreferrer">
+                      Official website
+                    </a>
+                  </span>
+                )}
+                {place.organizationName && <span>{place.organizationName}</span>}
+              </p>
+
+              <div className="rating-block">
                 {average !== null ? (
                   <>
-                    <Star style={{ color: reputationTokens.accent, fill: reputationTokens.accent }} />
-                    <strong className="text-xl" style={{ color: reputationTokens.accent }}>
-                      {average.toFixed(1)}
-                    </strong>
-                    <span className="rating-count">
-                      out of 5 · {ratingCount} published {ratingCount === 1 ? "review" : "reviews"}
-                    </span>
-                  </>
-                ) : (
-                  <span>No published ratings yet</span>
-                )}
-              </div>
-              <div className="heading-actions">
-                <Button onClick={() => setWriting(true)}>
-                  <PencilLine />
-                  Write a review
-                </Button>
-                {isModerator && (
-                  <Button variant="outline" asChild>
-                    <Link to="/moderation">
-                      <ShieldCheck />
-                      Moderation
-                    </Link>
-                  </Button>
-                )}
-              </div>
-            </div>
-
-            <div className="reputation-summary mt-4" style={{ backgroundColor: reputationTokens.tintedSurface, borderColor: reputationTokens.accent, borderWidth: "1px", borderStyle: "solid", borderRadius: "16px", padding: "16px" }}>
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm font-medium" style={{ color: reputationTokens.accent }}>
-                    {reputationClassification === "insufficient"
-                      ? "Limited feedback"
-                      : reputationClassification.charAt(0).toUpperCase() + reputationClassification.slice(1)}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {reputationStats.totalReviews > 0
-                      ? `${reputationStats.positivePercentage.toFixed(0)}% positive · ${reputationStats.mixedPercentage.toFixed(0)}% mixed · ${reputationStats.negativePercentage.toFixed(0)}% negative`
-                      : "No published reviews yet"}
-                  </p>
-                </div>
-                <div className="text-right">
-                  <p className="text-2xl font-bold" style={{ color: reputationTokens.accent }}>
-                    {average !== null ? average.toFixed(1) : "—"}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {ratingCount} review{ratingCount !== 1 ? "s" : ""}
-                  </p>
-                </div>
-              </div>
-              {reputationStats.totalReviews > 0 && (
-                <div className="mt-3 space-y-1">
-                  {[5, 4, 3, 2, 1].map((star) => {
-                    const count = reputationStats.ratingDistribution[star] ?? 0;
-                    const pct = reputationStats.totalReviews > 0 ? (count / reputationStats.totalReviews) * 100 : 0;
-                    return (
-                      <div key={star} className="flex items-center gap-2 text-xs">
-                        <span className="w-3">{star}</span>
-                        <div className="flex-1 h-1.5 rounded-full bg-secondary overflow-hidden">
-                          <div
-                            className="h-full rounded-full"
-                            style={{ width: `${pct}%`, backgroundColor: reputationTokens.accent }}
-                          />
-                        </div>
-                        <span className="w-8 text-right text-muted-foreground">{count}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {data.pendingReview && (
-              <div className="notice notice-warn mt-6">
-                <strong>Your review is held for moderation.</strong>
-                <p>{data.pendingReview.title}</p>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setEditingReview(data.pendingReview);
-                    setWriting(true);
-                  }}
-                >
-                  Edit pending review
-                </Button>
-              </div>
-            )}
-
-            {data.featuredReview && (
-              <article className="featured-review" aria-labelledby="featured-heading">
-                <div className="eyebrow">Featured community review</div>
-                <h2 id="featured-heading">{data.featuredReview.title}</h2>
-                <div
-                  className="review-stars"
-                  aria-label={`${data.featuredReview.rating} out of 5 stars`}
-                >
-                  {[1, 2, 3, 4, 5].map((value) => (
-                    <Star
-                      key={value}
-                      className={
-                        value <= data.featuredReview!.rating
-                          ? "fill-primary"
-                          : "text-muted-foreground"
-                      }
-                    />
-                  ))}
-                </div>
-                <p className="experience">{data.featuredReview.body}</p>
-                <p className="form-help">
-                  Anonymous reviewer opinion · {data.featuredReview.upvotes} eligible upvotes ·
-                  Moderator-approved headline. Not an established fact.
-                </p>
-              </article>
-            )}
-
-            <div className="review-toolbar">
-              <h2>Independent reviews</h2>
-              <select
-                aria-label="Sort reviews"
-                value={sort}
-                onChange={(event) => setSort(event.target.value as ReviewSort)}
-              >
-                <option value="helpful">Most helpful</option>
-                <option value="newest">Newest first</option>
-                <option value="highest">Highest rating</option>
-                <option value="lowest">Lowest rating</option>
-              </select>
-              <select
-                aria-label="Filter review rating"
-                value={filter}
-                onChange={(event) => setFilter(event.target.value)}
-              >
-                <option value="all">All ratings</option>
-                {[5, 4, 3, 2, 1].map((value) => (
-                  <option key={value} value={value}>
-                    {value} stars
-                  </option>
-                ))}
-              </select>
-            </div>
-            <p className="form-help mt-4">
-              Helpful ranking uses the Wilson lower bound with vote count and ratio. Place ratings
-              are separate from review votes.
-            </p>
-            {voteError && (
-              <p role="alert" className="notice notice-error mt-4">
-                {voteError}
-              </p>
-            )}
-
-            {visibleReviews.length ? (
-              visibleReviews.map((review) => (
-                <article key={review.id} className="review-card">
-                  <div className="review-byline">
-                    <div className="anonymous-avatar">
-                      <UserRound />
+                    <span className="rating-figure">{average.toFixed(1)}</span>
+                    <div className="rating-caption">
+                      <Stars value={Math.round(average)} />
+                      <strong style={{ marginTop: 4 }}>{reputationLabel} reputation</strong>
                       <span>
-                        <strong className="text-foreground">
-                          {review.isOwn ? "Your review · Anonymous" : "Anonymous"}
-                        </strong>
-                        <br />
-                        Verified account · Private identity
+                        {ratingCount} published {ratingCount === 1 ? "review" : "reviews"}
                       </span>
                     </div>
-                    <time dateTime={review.publishedAt}>{formatDate(review.publishedAt)}</time>
-                  </div>
-                  <div className="review-stars" aria-label={`${review.rating} out of 5 stars`}>
-                    {[1, 2, 3, 4, 5].map((value) => (
-                      <Star
-                        key={value}
-                        className={
-                          value <= review.rating ? "fill-primary" : "text-muted-foreground"
-                        }
-                      />
-                    ))}
-                  </div>
-                  <h3>{review.title}</h3>
-                  <p className="experience">{review.body}</p>
-                  <p className="experience-meta">
-                    Experience: {formatDate(review.experienceDate)} · {review.relationship}
-                    {review.featuredApproved ? " · Headline approved" : ""}
-                  </p>
-                  <div className="vote-row">
-                    <Button
-                      variant="outline"
-                      className={review.viewerVote === 1 ? "vote-active" : ""}
-                      aria-label={`Upvote ${review.title}`}
-                      aria-pressed={review.viewerVote === 1}
-                      disabled={!viewer || review.isOwn || votingId === review.id}
-                      onClick={() => void vote(review, 1)}
-                    >
-                      <ArrowUp />
-                      {review.upvotes}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      className={review.viewerVote === -1 ? "vote-active" : ""}
-                      aria-label={`Downvote ${review.title}`}
-                      aria-pressed={review.viewerVote === -1}
-                      disabled={!viewer || review.isOwn || votingId === review.id}
-                      onClick={() => void vote(review, -1)}
-                    >
-                      <ArrowDown />
-                      {review.downvotes}
-                    </Button>
-                    {review.isOwn ? (
-                      <>
-                        <Button
-                          variant="ghost"
-                          onClick={() => {
-                            setEditingReview(review);
-                            setWriting(true);
-                          }}
-                        >
-                          <PencilLine /> Edit
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          className="report"
-                          onClick={() => setDeleteTarget(review)}
-                        >
-                          <Trash2 /> Delete
-                        </Button>
-                      </>
-                    ) : (
-                      <Button
-                        variant="ghost"
-                        className="report"
-                        onClick={() => {
-                          if (!viewer) {
-                            openAuth("sign-in");
-                            return;
-                          }
-                          setReportReview(review);
-                        }}
-                      >
-                        <Flag /> Report
-                      </Button>
-                    )}
-                  </div>
-                </article>
-              ))
-            ) : (
-              <div className="empty-state">
-                <h2>{reviews.length ? "No reviews with this rating" : "No reviews yet"}</h2>
-                <p>
-                  {reviews.length
-                    ? "Try another rating filter."
-                    : "Be the first to describe a firsthand experience at this place."}
-                </p>
-                {reviews.length > 0 ? (
-                  <Button variant="outline" onClick={() => setFilter("all")}>
-                    Show all ratings
-                  </Button>
+                  </>
                 ) : (
-                  <Button onClick={() => setWriting(true)}>Write the first review</Button>
+                  <div className="rating-caption">
+                    <strong>No published reviews yet</strong>
+                    <span>Be the first to share a firsthand experience.</span>
+                  </div>
                 )}
               </div>
-            )}
-          </section>
 
-          <aside className="detail-aside" aria-label="Place information">
-            <div className="detail-map">
-              <MapView places={[place]} selectedId={place.id} onSelect={() => {}} />
+              <div className="hero-actions">
+                <button type="button" className="btn btn-accent" onClick={() => setWriting(true)}>
+                  <PencilLine aria-hidden="true" />
+                  Write a review
+                </button>
+                <button type="button" className="btn" onClick={() => void sharePlace()}>
+                  <Share2 aria-hidden="true" />
+                  Share
+                </button>
+                <a href="#location" className="btn btn-ghost">
+                  <MapPin aria-hidden="true" />
+                  View on map
+                </a>
+                {isModerator && (
+                  <Link to="/moderation" className="btn btn-ghost">
+                    <ShieldCheck aria-hidden="true" />
+                    Moderation
+                  </Link>
+                )}
+              </div>
             </div>
-            <h2>Place information</h2>
-            <dl className="place-facts">
-              <div>
-                <dt>Category</dt>
-                <dd>{place.categoryLabel}</dd>
+
+            <section className="rep-summary" aria-label="Reputation summary">
+              <div className="rep-summary-top">
+                <span className="rep-pill">
+                  <Star aria-hidden="true" />
+                  {classification === "insufficient" ? "Limited feedback" : reputationLabel}
+                </span>
+                <span className="subtle-label">
+                  {ratingCount > 0 ? `${ratingCount} reviews` : "No reviews"}
+                </span>
               </div>
-              <div>
-                <dt>Locality</dt>
-                <dd>{place.locality ?? "Not recorded"}</dd>
+
+              {ratingCount > 0 ? (
+                <>
+                  <div className="dist" aria-label="Rating distribution">
+                    {[5, 4, 3, 2, 1].map((star) => {
+                      const count = stats.ratingDistribution[star] ?? 0;
+                      const percent = ratingCount ? (count / ratingCount) * 100 : 0;
+                      return (
+                        <div className="dist-row" key={star}>
+                          <span>{star}</span>
+                          <span
+                            className="dist-track"
+                            role="img"
+                            aria-label={`${count} of ${ratingCount} reviews rated ${star} stars`}
+                          >
+                            <span className="dist-fill" style={{ width: `${percent}%` }} />
+                          </span>
+                          <span style={{ textAlign: "right" }}>{count}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="rep-share">
+                    <div className="rep-share-bar" aria-hidden="true">
+                      <span
+                        style={{
+                          width: `${stats.positivePercentage}%`,
+                          background: "var(--positive)",
+                        }}
+                      />
+                      <span
+                        style={{ width: `${stats.mixedPercentage}%`, background: "var(--mixed)" }}
+                      />
+                      <span
+                        style={{
+                          width: `${stats.negativePercentage}%`,
+                          background: "var(--negative)",
+                        }}
+                      />
+                    </div>
+                    <div className="rep-legend">
+                      <span>
+                        <i style={{ background: "var(--positive)" }} />
+                        {Math.round(stats.positivePercentage)}% positive
+                      </span>
+                      <span>
+                        <i style={{ background: "var(--mixed)" }} />
+                        {Math.round(stats.mixedPercentage)}% mixed
+                      </span>
+                      <span>
+                        <i style={{ background: "var(--negative)" }} />
+                        {Math.round(stats.negativePercentage)}% negative
+                      </span>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <p className="form-help">
+                  Ratings appear once genuine published reviews exist. We never display a fabricated
+                  score or an artificial number of reviews.
+                </p>
+              )}
+
+              {classification === "insufficient" && ratingCount > 0 && (
+                <p className="form-help">
+                  Fewer than five published reviews. The score is shown without a strong place-wide
+                  reputation colour.
+                </p>
+              )}
+            </section>
+          </div>
+        </header>
+
+        <nav className="section-nav" aria-label="Place sections">
+          <a href="#overview">Overview</a>
+          <a href="#reviews">Reviews {ratingCount > 0 ? `(${ratingCount})` : ""}</a>
+          <a href="#about">About</a>
+          <a href="#location">Location</a>
+        </nav>
+
+        <div className="place-grid">
+          <div>
+            <section id="overview" className="place-section" aria-labelledby="overview-heading">
+              <div className="section-head">
+                <h2 id="overview-heading">Community overview</h2>
+                <p>Anonymous, firsthand accounts</p>
               </div>
-              <div>
-                <dt>Address</dt>
-                <dd>{place.address ?? "No address recorded"}</dd>
-              </div>
-              <div>
-                <dt>Coordinates</dt>
-                <dd>
-                  {place.latitude.toFixed(6)}, {place.longitude.toFixed(6)}
-                </dd>
-              </div>
-              <div>
-                <dt>Website</dt>
-                <dd>
-                  {place.website ? (
-                    <a
-                      href={place.website}
-                      rel="noopener noreferrer"
-                      target="_blank"
-                      className="text-primary"
-                    >
-                      {place.website}
-                    </a>
-                  ) : (
-                    "No website recorded"
-                  )}
-                </dd>
-              </div>
-              {place.organizationName && (
-                <div>
-                  <dt>Organization</dt>
-                  <dd>{place.organizationName}</dd>
+
+              {data.pendingReview && (
+                <div className="notice notice-warn">
+                  <strong>Your review is held for moderation.</strong>
+                  <p style={{ marginTop: 4 }}>{data.pendingReview.title}</p>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ marginTop: 8 }}
+                    onClick={() => {
+                      setEditingReview(data.pendingReview);
+                      setWriting(true);
+                    }}
+                  >
+                    Edit pending review
+                  </button>
                 </div>
               )}
-            </dl>
-            <Button variant="outline" className="mt-4" onClick={() => setCorrecting(true)}>
-              <PencilLine /> Suggest a correction
-            </Button>
-            <h2>Source & verification</h2>
-            <p className="text-sm leading-relaxed text-muted-foreground">
-              {place.source.provider === "openstreetmap"
-                ? "Imported from OpenStreetMap. Location and tags are community-mapped, not independently verified by ExposeMap."
-                : "Submitted through the ExposeMap community process and accepted by a moderator."}
-            </p>
-            <dl className="place-facts">
-              <div>
-                <dt>Verification</dt>
-                <dd>{place.verification}</dd>
+
+              {data.featuredReview && (
+                <article className="featured-review" aria-labelledby="featured-heading">
+                  <div className="eyebrow">Featured community review</div>
+                  <h2 id="featured-heading">{data.featuredReview.title}</h2>
+                  <Stars value={data.featuredReview.rating} />
+                  <p className="experience" style={{ marginTop: 10 }}>
+                    {data.featuredReview.body}
+                  </p>
+                  <p className="form-help" style={{ marginTop: 10 }}>
+                    Anonymous reviewer opinion · {data.featuredReview.upvotes} eligible upvotes ·
+                    Moderator-approved headline. Not an established fact.
+                  </p>
+                </article>
+              )}
+
+              {ratingCount === 0 && !data.featuredReview && (
+                <p className="form-help" style={{ marginTop: 6 }}>
+                  No published reviews yet. Reviews are published anonymously and describe personal
+                  experience only.
+                </p>
+              )}
+            </section>
+
+            <section
+              id="reviews"
+              className="place-section"
+              aria-labelledby="reviews-heading"
+              style={{ marginTop: 26 }}
+            >
+              <div className="review-toolbar">
+                <h2 id="reviews-heading">Reviews</h2>
+                <select
+                  aria-label="Sort reviews"
+                  value={sort}
+                  onChange={(event) => setSort(event.target.value as ReviewSort)}
+                >
+                  <option value="helpful">Most helpful</option>
+                  <option value="newest">Newest first</option>
+                  <option value="highest">Highest rating</option>
+                  <option value="lowest">Lowest rating</option>
+                </select>
+                <select
+                  aria-label="Filter review rating"
+                  value={filter}
+                  onChange={(event) => setFilter(event.target.value)}
+                >
+                  <option value="all">All ratings</option>
+                  {[5, 4, 3, 2, 1].map((value) => (
+                    <option key={value} value={value}>
+                      {value} stars
+                    </option>
+                  ))}
+                </select>
               </div>
-              {place.source.provider === "openstreetmap" && (
-                <>
-                  <div>
-                    <dt>License</dt>
-                    <dd>{place.source.license ?? "ODbL-1.0"}</dd>
-                  </div>
-                  <div>
-                    <dt>Attribution</dt>
-                    <dd>{place.source.attribution ?? "© OpenStreetMap contributors"}</dd>
-                  </div>
-                  {place.source.url && (
-                    <div>
-                      <dt>Source record</dt>
-                      <dd>
-                        <a
-                          href={place.source.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-primary"
+              <p className="form-help">
+                Helpful ranking uses the Wilson lower bound with vote count and ratio. Place ratings
+                are independent of review votes.
+              </p>
+              {voteError && (
+                <p role="alert" className="notice notice-error" style={{ marginTop: 10 }}>
+                  {voteError}
+                </p>
+              )}
+
+              {visibleReviews.length ? (
+                visibleReviews.map((review) => {
+                  const sentiment = sentimentOf(review.rating);
+                  return (
+                    <article key={review.id} className="review-card" data-sentiment={sentiment.key}>
+                      <div className="review-byline">
+                        <div className="anonymous-avatar">
+                          <UserRound aria-hidden="true" />
+                          <span>
+                            <strong>
+                              {review.isOwn ? "Your review · Anonymous" : "Anonymous"}
+                            </strong>
+                            <br />
+                            Authenticated account · identity never published
+                          </span>
+                        </div>
+                        <time dateTime={review.publishedAt}>{formatDate(review.publishedAt)}</time>
+                      </div>
+                      <Stars value={review.rating} />
+                      <p className="sentiment-tag">{sentiment.label}</p>
+                      <h3>{review.title}</h3>
+                      <p className="experience">{review.body}</p>
+                      <p className="experience-meta">
+                        Experience: {formatDate(review.experienceDate)} · {review.relationship}
+                        {review.featuredApproved ? " · Headline approved" : ""}
+                      </p>
+                      <div className="vote-row">
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${review.viewerVote === 1 ? "vote-active" : ""}`}
+                          aria-label={`Upvote ${review.title}`}
+                          aria-pressed={review.viewerVote === 1}
+                          disabled={!viewer || review.isOwn || votingId === review.id}
+                          onClick={() => void vote(review, 1)}
                         >
-                          View on OpenStreetMap
-                        </a>
-                      </dd>
+                          <ArrowUp aria-hidden="true" />
+                          {review.upvotes}
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${review.viewerVote === -1 ? "vote-active" : ""}`}
+                          aria-label={`Downvote ${review.title}`}
+                          aria-pressed={review.viewerVote === -1}
+                          disabled={!viewer || review.isOwn || votingId === review.id}
+                          onClick={() => void vote(review, -1)}
+                        >
+                          <ArrowDown aria-hidden="true" />
+                          {review.downvotes}
+                        </button>
+                        {review.isOwn ? (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost"
+                              onClick={() => {
+                                setEditingReview(review);
+                                setWriting(true);
+                              }}
+                            >
+                              <PencilLine aria-hidden="true" /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost report"
+                              onClick={() => setDeleteTarget(review)}
+                            >
+                              <Trash2 aria-hidden="true" /> Delete
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-ghost report"
+                            onClick={() => {
+                              if (!viewer) {
+                                openAuth("sign-in");
+                                return;
+                              }
+                              setReportReview(review);
+                            }}
+                          >
+                            <Flag aria-hidden="true" /> Report
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })
+              ) : (
+                <div className="empty-state">
+                  <h2>{reviews.length ? "No reviews with this rating" : "No reviews yet"}</h2>
+                  <p>
+                    {reviews.length
+                      ? "Try another rating filter."
+                      : "Be the first to describe a firsthand experience at this place."}
+                  </p>
+                  {reviews.length > 0 ? (
+                    <button type="button" className="btn btn-sm" onClick={() => setFilter("all")}>
+                      Show all ratings
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-accent"
+                      onClick={() => setWriting(true)}
+                    >
+                      Write the first review
+                    </button>
+                  )}
+                </div>
+              )}
+            </section>
+
+            <section
+              id="about"
+              className="place-section"
+              aria-labelledby="about-heading"
+              style={{ marginTop: 26 }}
+            >
+              <div className="section-head">
+                <h2 id="about-heading">About this place</h2>
+              </div>
+              <div className="aside-card">
+                <dl className="place-facts">
+                  <div>
+                    <dt>Category</dt>
+                    <dd>{place.categoryLabel}</dd>
+                  </div>
+                  <div>
+                    <dt>Locality</dt>
+                    <dd>{place.locality ?? "Not recorded"}</dd>
+                  </div>
+                  <div>
+                    <dt>Address</dt>
+                    <dd>{place.address ?? "No address recorded"}</dd>
+                  </div>
+                  {place.organizationName && (
+                    <div>
+                      <dt>Organization</dt>
+                      <dd>{place.organizationName}</dd>
                     </div>
                   )}
-                </>
+                  <div>
+                    <dt>Verification</dt>
+                    <dd>{place.verification}</dd>
+                  </div>
+                  <div>
+                    <dt>Source</dt>
+                    <dd>
+                      {place.source.provider === "openstreetmap"
+                        ? "OpenStreetMap import"
+                        : "Community submission"}
+                    </dd>
+                  </div>
+                  {place.source.license && (
+                    <div>
+                      <dt>License</dt>
+                      <dd>{place.source.license}</dd>
+                    </div>
+                  )}
+                </dl>
+                <p className="aside-note">
+                  {place.source.provider === "openstreetmap"
+                    ? "Imported from OpenStreetMap. Location and tags are community-mapped, not independently verified by ExposeMap."
+                    : "Submitted through the ExposeMap community process and accepted by a moderator."}
+                </p>
+                <button type="button" className="btn btn-sm" onClick={() => setCorrecting(true)}>
+                  <PencilLine aria-hidden="true" />
+                  Suggest a correction
+                </button>
+              </div>
+            </section>
+          </div>
+
+          <aside className="detail-aside" aria-label="Place information">
+            <div className="aside-card" id="location">
+              <h2>Location</h2>
+              <div className="detail-map">
+                <MapView places={[place]} selectedId={place.id} onSelect={() => {}} />
+              </div>
+              <dl className="place-facts" style={{ marginTop: 12 }}>
+                <div>
+                  <dt>Coordinates</dt>
+                  <dd>
+                    {place.latitude.toFixed(5)}, {place.longitude.toFixed(5)}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Website</dt>
+                  <dd>
+                    {place.website ? (
+                      <a href={place.website} target="_blank" rel="noopener noreferrer">
+                        {place.website}
+                      </a>
+                    ) : (
+                      "No website recorded"
+                    )}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+
+            <div className="aside-card">
+              <h2>Community trust</h2>
+              <p className="aside-note" style={{ marginTop: 0 }}>
+                Reviews are anonymous opinions from authenticated accounts. They are not statements
+                of fact by ExposeMap.
+              </p>
+              {place.source.attribution && (
+                <p className="aside-note" style={{ marginTop: 8 }}>
+                  {place.source.attribution}
+                </p>
               )}
-            </dl>
-            <div className="notice mt-6">
-              Reviews are anonymous opinions from verified accounts. They are not statements of fact
-              by ExposeMap.
             </div>
           </aside>
         </div>
+        <p className="visually-hidden" role="status" aria-live="polite">
+          {shareStatus}
+        </p>
       </main>
+
+      <div className="place-actionbar">
+        <button type="button" className="btn" onClick={() => void sharePlace()}>
+          <Share2 aria-hidden="true" />
+          Share
+        </button>
+        <button type="button" className="btn btn-accent" onClick={() => setWriting(true)}>
+          <PencilLine aria-hidden="true" />
+          Write review
+        </button>
+      </div>
 
       <WriteReview
         key={`${writing}-${editingReview?.id ?? "new"}`}
@@ -576,7 +721,7 @@ export function PlaceDetail({ data }: { data: PlacePageData }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </>
+    </div>
   );
 }
 

@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import type { GeoJSONSource, Map as MapInstance, MapLayerMouseEvent, Marker } from "maplibre-gl";
-import type { Place } from "@/domain/types";
+import type {
+  GeoJSONSource,
+  Map as MapInstance,
+  MapLayerMouseEvent,
+  Marker,
+  StyleSpecification,
+} from "maplibre-gl";
+import type { CategoryId, Place } from "@/domain/types";
 import { Button } from "@/components/ui/button";
 import { MapPin, RotateCcw } from "lucide-react";
+import { markerMarkup } from "./marker-icon";
+import { classifyRating, REPUTATION_TOKENS } from "@/domain/reputation";
 
 interface Props {
   places: Place[];
@@ -10,6 +18,7 @@ interface Props {
   onSelect: (place: Place) => void;
   onPin?: (lng: number, lat: number) => void;
   requestPin?: [number, number] | null;
+  reputationMode?: boolean;
 }
 
 const SOURCE_ID = "exposemap-places";
@@ -17,6 +26,82 @@ const CLUSTER_LAYER = "exposemap-clusters";
 const CLUSTER_COUNT_LAYER = "exposemap-cluster-count";
 const POINT_LAYER = "exposemap-points";
 const DEFAULT_CENTER: [number, number] = [-0.1279, 51.5185];
+const MAP_STYLE = "https://tiles.openfreemap.org/styles/dark";
+
+interface StyleLayerDoc {
+  id?: string;
+  type?: string;
+  paint?: Record<string, unknown>;
+  layout?: Record<string, unknown>;
+}
+interface StyleDoc {
+  layers?: StyleLayerDoc[];
+  [key: string]: unknown;
+}
+
+/**
+ * Build the Night Atlas basemap from OpenFreeMap's dark style. The upstream
+ * style is almost black; ExposeMap needs readable street hierarchy, muted
+ * water/parks and legible labels so the map remains useful under the overlay
+ * chrome. Colours are adjusted selectively instead of overlaying filters.
+ */
+async function loadNightAtlasStyle(): Promise<string | StyleSpecification> {
+  try {
+    const response = await fetch(MAP_STYLE);
+    if (!response.ok) return MAP_STYLE;
+    const doc = (await response.json()) as StyleDoc;
+    for (const layer of doc.layers ?? []) {
+      const id = String(layer.id ?? "").toLowerCase();
+      const type = String(layer.type ?? "");
+      if (type === "background") {
+        layer.paint = { ...layer.paint, "background-color": "#14161a" };
+        continue;
+      }
+      if (type === "water") {
+        layer.paint = { ...layer.paint, "fill-color": "#182430" };
+        continue;
+      }
+      if (type === "fill") {
+        if (/water|ocean|sea|lake|river/.test(id)) {
+          layer.paint = { ...layer.paint, "fill-color": "#182430" };
+        } else if (/park|grass|wood|forest|garden|landcover|pitch|cemetery|nature/.test(id)) {
+          layer.paint = { ...layer.paint, "fill-color": "#1a2119" };
+        } else if (/building/.test(id)) {
+          layer.paint = {
+            ...layer.paint,
+            "fill-color": "#1e2228",
+            "fill-outline-color": "#272c33",
+          };
+        } else if (/landuse|residential|commercial|industrial|sand|ice/.test(id)) {
+          layer.paint = { ...layer.paint, "fill-color": "#171a1e" };
+        }
+        continue;
+      }
+      if (type === "line") {
+        let colour = "#2b3138";
+        if (/boundary/.test(id)) colour = "#2f353d";
+        else if (/motorway|trunk/.test(id)) colour = "#4d555f";
+        else if (/primary/.test(id)) colour = "#414952";
+        else if (/secondary/.test(id)) colour = "#373e46";
+        else if (/tertiary/.test(id)) colour = "#31373e";
+        else if (/rail|transit/.test(id)) colour = "#333a43";
+        layer.paint = { ...layer.paint, "line-color": colour };
+        continue;
+      }
+      if (type === "symbol") {
+        layer.paint = {
+          ...layer.paint,
+          "text-color": "#a7aeb8",
+          "text-halo-color": "#0e1012",
+          "text-halo-width": 1.3,
+        };
+      }
+    }
+    return doc as unknown as StyleSpecification;
+  } catch {
+    return MAP_STYLE;
+  }
+}
 
 function featureCollection(places: Place[]) {
   return {
@@ -34,14 +119,76 @@ function featureCollection(places: Place[]) {
   };
 }
 
-export default function PlaceMap({ places, selectedId, onSelect, onPin, requestPin }: Props) {
+/** Adds the clustered place source/layers exactly once for a map instance. */
+function ensurePlaceLayers(instance: MapInstance, collections: Place[]): void {
+  if (instance.getSource(SOURCE_ID)) return;
+  instance.addSource(SOURCE_ID, {
+    type: "geojson",
+    data: featureCollection(collections),
+    cluster: true,
+    clusterMaxZoom: 16,
+    clusterRadius: 46,
+  });
+  instance.addLayer({
+    id: CLUSTER_LAYER,
+    type: "circle",
+    source: SOURCE_ID,
+    filter: ["has", "point_count"],
+    paint: {
+      "circle-color": "#24272d",
+      "circle-radius": ["step", ["get", "point_count"], 17, 10, 21, 30, 26],
+      "circle-stroke-width": 1.5,
+      "circle-stroke-color": "#c9f36a",
+      "circle-opacity": 0.96,
+    },
+  });
+  instance.addLayer({
+    id: CLUSTER_COUNT_LAYER,
+    type: "symbol",
+    source: SOURCE_ID,
+    filter: ["has", "point_count"],
+    layout: {
+      "text-field": ["get", "point_count_abbreviated"],
+      "text-font": ["Noto Sans Regular"],
+      "text-size": 12,
+      "text-allow-overlap": true,
+      "text-ignore-placement": true,
+    },
+    paint: { "text-color": "#f4f5f2" },
+  });
+  instance.addLayer({
+    id: POINT_LAYER,
+    type: "circle",
+    source: SOURCE_ID,
+    filter: ["!", ["has", "point_count"]],
+    paint: {
+      "circle-color": "#24272d",
+      "circle-radius": 7,
+      "circle-stroke-width": 1.5,
+      "circle-stroke-color": "#c9f36a",
+    },
+  });
+}
+
+export default function PlaceMap({
+  places,
+  selectedId,
+  onSelect,
+  onPin,
+  requestPin,
+  reputationMode = false,
+}: Props) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapInstance | null>(null);
   const markers = useRef<Marker[]>([]);
   const placesRef = useRef(places);
   const callbacks = useRef({ onSelect, onPin });
+  const fitted = useRef(false);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [attempt, setAttempt] = useState(0);
+  // Bumped on every style load so data/overlay effects re-run even when the
+  // shared status state was already "ready" from a previous map instance.
+  const [styleEpoch, setStyleEpoch] = useState(0);
   const useClusters = places.length > 30;
   placesRef.current = places;
   callbacks.current = { onSelect, onPin };
@@ -49,6 +196,7 @@ export default function PlaceMap({ places, selectedId, onSelect, onPin, requestP
   useEffect(() => {
     let disposed = false;
     setStatus("loading");
+    fitted.current = false;
     let timer: ReturnType<typeof setTimeout>;
     void (async () => {
       try {
@@ -58,20 +206,36 @@ export default function PlaceMap({ places, selectedId, onSelect, onPin, requestP
         ]);
         if (disposed || !container.current) return;
         lib.setWorkerUrl(worker.default);
+        const style = await loadNightAtlasStyle();
+        if (disposed || !container.current) return;
         const instance = new lib.Map({
           container: container.current,
-          style: "https://tiles.openfreemap.org/styles/positron",
+          style,
           center: DEFAULT_CENTER,
-          zoom: 14.6,
+          zoom: 13.6,
           attributionControl: { compact: true },
         });
         map.current = instance;
         instance.addControl(new lib.NavigationControl({ showCompass: false }), "bottom-right");
         instance.addControl(new lib.ScaleControl(), "bottom-left");
+        const installLayers = (attemptNo = 0) => {
+          if (disposed || map.current !== instance) return;
+          try {
+            ensurePlaceLayers(instance, placesRef.current);
+          } catch (error) {
+            if (attemptNo < 12) {
+              setTimeout(() => installLayers(attemptNo + 1), 250);
+            } else {
+              console.error("Could not add the place layer", error);
+            }
+          }
+        };
         instance.on("load", () => {
           if (!disposed) {
             clearTimeout(timer);
+            installLayers();
             setStatus("ready");
+            setStyleEpoch((epoch) => epoch + 1);
           }
         });
         instance.on("error", () => {
@@ -99,51 +263,17 @@ export default function PlaceMap({ places, selectedId, onSelect, onPin, requestP
   useEffect(() => {
     if (status !== "ready" || !map.current) return;
     const instance = map.current;
+    if (!instance.isStyleLoaded()) {
+      const retry = setTimeout(() => setStyleEpoch((epoch) => epoch + 1), 350);
+      return () => clearTimeout(retry);
+    }
     if (!instance.getSource(SOURCE_ID)) {
-      instance.addSource(SOURCE_ID, {
-        type: "geojson",
-        data: featureCollection(places),
-        cluster: true,
-        clusterMaxZoom: 16,
-        clusterRadius: 44,
-      });
-      instance.addLayer({
-        id: CLUSTER_LAYER,
-        type: "circle",
-        source: SOURCE_ID,
-        filter: ["has", "point_count"],
-        paint: {
-          "circle-color": "#176B52",
-          "circle-radius": ["step", ["get", "point_count"], 16, 10, 20, 30, 25],
-          "circle-stroke-width": 2,
-          "circle-stroke-color": "#FFFFFF",
-          "circle-opacity": 0.92,
-        },
-      });
-      instance.addLayer({
-        id: CLUSTER_COUNT_LAYER,
-        type: "symbol",
-        source: SOURCE_ID,
-        filter: ["has", "point_count"],
-        layout: {
-          "text-field": ["get", "point_count_abbreviated"],
-          "text-font": ["Noto Sans Regular"],
-          "text-size": 12,
-        },
-        paint: { "text-color": "#FFFFFF" },
-      });
-      instance.addLayer({
-        id: POINT_LAYER,
-        type: "circle",
-        source: SOURCE_ID,
-        filter: ["!", ["has", "point_count"]],
-        paint: {
-          "circle-color": "#176B52",
-          "circle-radius": 7,
-          "circle-stroke-width": 2,
-          "circle-stroke-color": "#FFFFFF",
-        },
-      });
+      try {
+        ensurePlaceLayers(instance, places);
+      } catch {
+        const retry = setTimeout(() => setStyleEpoch((epoch) => epoch + 1), 350);
+        return () => clearTimeout(retry);
+      }
     }
     for (const layer of [CLUSTER_LAYER, CLUSTER_COUNT_LAYER, POINT_LAYER]) {
       instance.setLayoutProperty(layer, "visibility", useClusters ? "visible" : "none");
@@ -189,13 +319,45 @@ export default function PlaceMap({ places, selectedId, onSelect, onPin, requestP
       instance.off("mouseenter", POINT_LAYER, pointer);
       instance.off("mouseleave", POINT_LAYER, resetPointer);
     };
-  }, [status, useClusters, places]);
+  }, [status, useClusters, places, styleEpoch]);
 
   useEffect(() => {
     if (status !== "ready" || !map.current) return;
     const source = map.current.getSource(SOURCE_ID) as GeoJSONSource | undefined;
     source?.setData(featureCollection(places));
-  }, [status, places]);
+  }, [status, places, styleEpoch]);
+
+  // Fit the viewport to the actual results on first load instead of a hardcoded city.
+  useEffect(() => {
+    if (status !== "ready" || !map.current || fitted.current || places.length === 0) return;
+    fitted.current = true;
+    let west = Infinity;
+    let south = Infinity;
+    let east = -Infinity;
+    let north = -Infinity;
+    for (const place of places) {
+      west = Math.min(west, place.longitude);
+      east = Math.max(east, place.longitude);
+      south = Math.min(south, place.latitude);
+      north = Math.max(north, place.latitude);
+    }
+    if (!Number.isFinite(west)) return;
+    const wide = typeof window !== "undefined" && window.innerWidth > 820;
+    const padding = wide
+      ? { top: 120, bottom: 90, left: 440, right: 110 }
+      : { top: 90, bottom: 240, left: 50, right: 50 };
+    try {
+      map.current.fitBounds(
+        [
+          [west, south],
+          [east, north],
+        ],
+        { padding, maxZoom: 15.5, duration: 0 },
+      );
+    } catch {
+      /* single point or degenerate bounds: keep default centre */
+    }
+  }, [status, places, styleEpoch]);
 
   useEffect(() => {
     if (status !== "ready" || !map.current) return;
@@ -211,7 +373,13 @@ export default function PlaceMap({ places, selectedId, onSelect, onPin, requestP
         element.className = `place-marker ${place.id === selectedId ? "is-selected" : ""}`;
         element.setAttribute("aria-label", `Select ${place.name}`);
         element.setAttribute("aria-pressed", String(place.id === selectedId));
-        element.textContent = "•";
+        const accent = reputationMode
+          ? REPUTATION_TOKENS[classifyRating(place.averageRating, place.reviewCount)].accent
+          : null;
+        element.innerHTML = markerMarkup(place.category as CategoryId, {
+          selected: place.id === selectedId,
+          accent,
+        });
         element.addEventListener("click", (event) => {
           event.stopPropagation();
           callbacks.current.onSelect(place);
@@ -230,7 +398,7 @@ export default function PlaceMap({ places, selectedId, onSelect, onPin, requestP
     return () => {
       disposed = true;
     };
-  }, [places, selectedId, status, requestPin, useClusters]);
+  }, [places, selectedId, status, requestPin, useClusters, reputationMode, styleEpoch]);
 
   useEffect(() => {
     const selected = places.find((place) => place.id === selectedId);
@@ -240,7 +408,7 @@ export default function PlaceMap({ places, selectedId, onSelect, onPin, requestP
         zoom: 15.5,
         duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 500,
       });
-  }, [selectedId, status, places]);
+  }, [selectedId, status, places, styleEpoch]);
 
   return (
     <div className="map-surface">

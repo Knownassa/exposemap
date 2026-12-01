@@ -2,32 +2,21 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useRouter } from "@tanstack/react-router";
 import {
   ArrowUpRight,
-  Building2,
-  ChevronDown,
-  Factory,
-  GraduationCap,
-  HeartHandshake,
-  Hotel,
-  Landmark,
-  List,
-  Map as MapIcon,
+  ChevronLeft,
+  ChevronUp,
+  Compass,
   MapPin,
+  PanelLeftOpen,
   Search,
-  SlidersHorizontal,
   Star,
-  Store,
-  Trees,
-  Utensils,
-  Bus,
-  Wrench,
-  School,
-  Hospital,
+  X,
 } from "lucide-react";
 
 import { Header } from "./header";
 import { WriteReview } from "./write-review";
 import { MapView } from "./map-view";
-import { Button } from "@/components/ui/button";
+import { MarkerIcon } from "./marker-icon";
+import { classifyRating, REPUTATION_TOKENS } from "@/domain/reputation";
 import type { Category, CategoryId, Place } from "@/domain/types";
 import { searchPlacesFn } from "@/api/places";
 
@@ -47,30 +36,24 @@ interface Props {
   hasOsmExport?: boolean;
 }
 
-const categoryIcons: Record<CategoryId, typeof Building2> = {
-  "offices-organizations": Building2,
-  universities: GraduationCap,
-  "hospitals-healthcare": Hospital,
-  shops: Store,
-  "community-ngos": HeartHandshake,
-  "restaurants-cafes": Utensils,
-  hotels: Hotel,
-  government: Landmark,
-  schools: School,
-  "factories-industry": Factory,
-  services: Wrench,
-  culture: Trees,
-  transport: Bus,
-  other: MapPin,
-};
+const LEGEND = [
+  { label: "Excellent", color: "#C9F36A" },
+  { label: "Good", color: "#68D5A0" },
+  { label: "Mixed", color: "#F3CF65" },
+  { label: "Poor", color: "#FFAA60" },
+  { label: "Very poor", color: "#FF646B" },
+  { label: "Limited", color: "#929BA8" },
+];
 
-export function Explore({ initialPlaces, categories, coverage, hasOsmExport }: Props) {
+export function Explore({ initialPlaces, categories, coverage }: Props) {
   const router = useRouter();
   const [places, setPlaces] = useState(initialPlaces);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
+  const [mode, setMode] = useState<"explore" | "reputation">("explore");
   const [selected, setSelected] = useState<Place | null>(null);
-  const [view, setView] = useState<"map" | "list">("map");
+  const [sheet, setSheet] = useState<"peek" | "open">("peek");
+  const [collapsed, setCollapsed] = useState(false);
   const [writing, setWriting] = useState(false);
   const [writePlace, setWritePlace] = useState<Place | null>(null);
   const [searching, setSearching] = useState(false);
@@ -82,7 +65,7 @@ export function Explore({ initialPlaces, categories, coverage, hasOsmExport }: P
       firstSearch.current = false;
       return;
     }
-    const controller = new AbortController();
+    let cancelled = false;
     const timer = setTimeout(() => {
       setSearching(true);
       setSearchError("");
@@ -94,28 +77,46 @@ export function Explore({ initialPlaces, categories, coverage, hasOsmExport }: P
         },
       })
         .then((results) => {
-          if (!controller.signal.aborted) setPlaces(results);
+          if (!cancelled) setPlaces(results);
         })
         .catch(() => {
-          if (!controller.signal.aborted) {
+          if (!cancelled) {
             setSearchError("Search is temporarily unavailable. Existing results remain visible.");
           }
         })
         .finally(() => {
-          if (!controller.signal.aborted) setSearching(false);
+          if (!cancelled) setSearching(false);
         });
-    }, 220);
+    }, 240);
     return () => {
-      controller.abort();
+      cancelled = true;
       clearTimeout(timer);
     };
   }, [query, category]);
 
   const active = selected && places.some((place) => place.id === selected.id) ? selected : null;
 
+  const reputation = useMemo(() => {
+    const map = new Map<string, { label: string; accent: string; surface: string }>();
+    for (const place of places) {
+      const classification = classifyRating(place.averageRating, place.reviewCount);
+      const tokens = REPUTATION_TOKENS[classification];
+      map.set(place.id, {
+        label: classification,
+        accent: tokens.accent,
+        surface: tokens.tintedSurface,
+      });
+    }
+    return map;
+  }, [places]);
+
   function reset() {
     setQuery("");
     setCategory("");
+  }
+
+  function select(place: Place) {
+    setSelected(place);
   }
 
   function openReview(place: Place | null) {
@@ -125,203 +126,321 @@ export function Explore({ initialPlaces, categories, coverage, hasOsmExport }: P
 
   const resultLabel = useMemo(() => {
     const placeWord = places.length === 1 ? "place" : "places";
-    return `${places.length} ${placeWord}${category ? ` · ${categories.find((item) => item.id === category)?.label ?? category}` : " · All categories"}`;
+    const categoryLabel = category ? categories.find((item) => item.id === category)?.label : null;
+    return `${places.length} ${placeWord}${categoryLabel ? ` in ${categoryLabel}` : ""}`;
   }, [places.length, category, categories]);
 
   return (
-    <>
-      <Header query={query} onQuery={setQuery} onWrite={() => openReview(active)} />
-      <div className="explore-filters">
-        <label className="filter-control">
-          <MapPin aria-hidden="true" />
-          <span className="visually-hidden">Location coverage</span>
-          <span className="coverage-label">
-            Coverage · {coverage.placeCount} places
-          </span>
-        </label>
-        <label className="filter-control">
-          <SlidersHorizontal aria-hidden="true" />
-          <select
-            aria-label="Place category"
-            value={category}
-            onChange={(event) => setCategory(event.target.value)}
-          >
-            <option value="">All categories</option>
-            {categories.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        {(query || category) && (
-          <Button variant="ghost" onClick={reset}>
-            Reset
-          </Button>
-        )}
-        <div className="filter-spacer" />
-        <span className="subtle-label filter-summary" aria-live="polite">
-          {searching ? "Searching…" : resultLabel}
-        </span>
-        <div className="mobile-view-switch" aria-label="Exploration view">
-          <Button
-            variant={view === "map" ? "outline" : "ghost"}
-            aria-pressed={view === "map"}
-            onClick={() => setView("map")}
-          >
-            <MapIcon />
-            Map
-          </Button>
-          <Button
-            variant={view === "list" ? "outline" : "ghost"}
-            aria-pressed={view === "list"}
-            onClick={() => setView("list")}
-          >
-            <List />
-            List ({places.length})
-          </Button>
-        </div>
+    <div className="atlas">
+      <Header onWrite={() => openReview(active)} />
+
+      <div className="atlas-map">
+        <MapView
+          places={places}
+          selectedId={active?.id ?? null}
+          onSelect={select}
+          reputationMode={mode === "reputation"}
+        />
       </div>
-      <main className="explore-layout" data-view={view}>
-        <section className="results-pane" aria-label="Place results">
-          <div className="results-heading">
-            <div className="eyebrow">
-              <span>Explore the map</span>
+
+      {collapsed ? (
+        <button
+          type="button"
+          className="panel-open"
+          onClick={() => setCollapsed(false)}
+          aria-expanded={false}
+        >
+          <PanelLeftOpen aria-hidden="true" />
+          Open search
+        </button>
+      ) : (
+        <aside
+          className="discovery"
+          data-sheet={sheet}
+          data-collapsed={collapsed}
+          aria-label="Place discovery"
+        >
+          <button
+            type="button"
+            className="discovery-handle"
+            aria-label={sheet === "peek" ? "Expand results" : "Collapse results"}
+            aria-expanded={sheet === "open"}
+            onClick={() => setSheet(sheet === "peek" ? "open" : "peek")}
+          >
+            <span />
+          </button>
+
+          <div className="discovery-head">
+            <div className="discovery-title">
+              <h1>Explore</h1>
+              <p aria-live="polite">{searching ? "Searching the directory…" : resultLabel}</p>
             </div>
-            <h1>Explore places</h1>
-            <p aria-live="polite">{searching ? "Searching the directory…" : resultLabel}</p>
-            {searchError && (
-              <p className="notice notice-warn mt-3" role="status">
-                {searchError}
-              </p>
+            <button
+              type="button"
+              className="panel-toggle"
+              aria-label="Collapse search panel"
+              aria-expanded
+              onClick={() => setCollapsed(true)}
+            >
+              <ChevronLeft aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="discovery-search">
+            <Search aria-hidden="true" />
+            <input
+              id="place-search"
+              type="search"
+              aria-label="Search places, organizations or locations"
+              placeholder="Search places, organizations, address"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              autoComplete="off"
+            />
+            {query && (
+              <button
+                type="button"
+                className="search-clear"
+                aria-label="Clear search"
+                onClick={() => setQuery("")}
+              >
+                <X aria-hidden="true" />
+              </button>
             )}
           </div>
-          {places.length ? (
-            places.map((place) => {
-              const Icon = categoryIcons[place.category] ?? MapPin;
-              return (
-                <article
-                  key={place.id}
-                  className={`result-item ${active?.id === place.id ? "selected" : ""}`}
-                >
-                  <div className="result-top">
-                    <div className="category-icon">
-                      <Icon size={20} aria-hidden="true" />
-                    </div>
-                    <div>
-                      <h2 className="result-name">
-                        <Link to="/places/$slug" params={{ slug: place.slug }}>
-                          {place.name}
-                        </Link>
-                      </h2>
-                      <p className="result-category">{place.categoryLabel}</p>
-                    </div>
-                  </div>
-                  <div className="rating-line">
-                    {place.averageRating !== null ? (
-                      <>
-                        <Star />
-                        <strong>{place.averageRating.toFixed(1)}</strong>
-                        <span className="rating-count">
-                          · {place.reviewCount} published{" "}
-                          {place.reviewCount === 1 ? "review" : "reviews"}
-                        </span>
-                      </>
-                    ) : (
-                      <span className="rating-count">No published reviews yet</span>
-                    )}
-                  </div>
-                  <div className="result-meta">
-                    <p>
-                      {place.address ?? place.locality ?? "Address unavailable"}
-                      {place.source.provider === "openstreetmap" ? " · OpenStreetMap" : ""}
-                    </p>
-                    <Button
-                      variant="ghost"
-                      aria-label={`Show ${place.name} on map`}
-                      onClick={() => {
-                        setSelected(place);
-                        setView("map");
-                      }}
-                    >
-                      <MapPin />
-                      Show on map
-                    </Button>
-                  </div>
-                </article>
-              );
-            })
-          ) : (
-            <div className="empty-state">
-              <Search size={28} />
-              <h2>No matching places</h2>
-              <p>
-                Try another name, address, category or location. Coverage is currently limited to imported OpenStreetMap records.
-              </p>
-              <Button variant="outline" onClick={reset}>
-                Clear filters
-              </Button>
-            </div>
+
+          <div className="segmented" role="group" aria-label="Map layer">
+            <button
+              type="button"
+              aria-pressed={mode === "explore"}
+              onClick={() => setMode("explore")}
+            >
+              <Compass aria-hidden="true" />
+              Explore
+            </button>
+            <button
+              type="button"
+              aria-pressed={mode === "reputation"}
+              onClick={() => setMode("reputation")}
+            >
+              <Star aria-hidden="true" />
+              Reputation
+            </button>
+          </div>
+
+          <div className="chips" role="group" aria-label="Filter by category">
+            <button
+              type="button"
+              className="chip"
+              aria-pressed={category === ""}
+              onClick={() => setCategory("")}
+            >
+              All places
+            </button>
+            {categories.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="chip"
+                aria-pressed={category === item.id}
+                onClick={() => setCategory(category === item.id ? "" : item.id)}
+              >
+                <MarkerIcon category={item.id} size={14} />
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="results-meta">
+            <span>
+              {searching ? <strong>Searching…</strong> : <strong>{resultLabel}</strong>}
+              {mode === "reputation" ? " · colour shows reputation" : " · map centred on results"}
+            </span>
+            {(query || category) && (
+              <button type="button" className="chip" onClick={reset} style={{ minHeight: 26 }}>
+                Reset
+              </button>
+            )}
+          </div>
+
+          {searchError && (
+            <p className="notice notice-warn" role="status" style={{ margin: "0 16px 8px" }}>
+              {searchError}
+            </p>
           )}
-          <div className="list-footer">
-            <p>Can’t find the place you’re looking for?</p>
-            <Button variant="link" onClick={() => openReview(active)}>
-              Request a missing place
-              <ArrowUpRight />
-            </Button>
-            <p className="mt-3">
-              Place facts ©{" "}
+
+          <div className="results-list" role="listbox" aria-label="Place results">
+            {places.length ? (
+              places.map((place) => {
+                const rep = reputation.get(place.id);
+                const isSelected = active?.id === place.id;
+                return (
+                  <div
+                    key={place.id}
+                    role="option"
+                    aria-selected={isSelected}
+                    tabIndex={0}
+                    className={`result-card ${isSelected ? "is-selected" : ""}`}
+                    onClick={() => select(place)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        select(place);
+                      }
+                    }}
+                    style={{ "--rep-accent": rep?.accent } as React.CSSProperties}
+                  >
+                    <div className="result-row">
+                      <div className="result-marker">
+                        <MarkerIcon
+                          category={place.category}
+                          size={22}
+                          accent={mode === "reputation" ? rep?.accent : undefined}
+                        />
+                      </div>
+                      <div className="result-text">
+                        <h2>
+                          <Link
+                            to="/places/$slug"
+                            params={{ slug: place.slug }}
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            {place.name}
+                          </Link>
+                        </h2>
+                        <p className="result-category">
+                          {place.categoryLabel}
+                          {place.locality ? ` · ${place.locality}` : ""}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="result-foot">
+                      {place.averageRating !== null ? (
+                        <span className="rating-pill">
+                          <Star aria-hidden="true" />
+                          {place.averageRating.toFixed(1)}
+                          <span className="rating-count" style={{ color: "var(--text-muted)" }}>
+                            ({place.reviewCount})
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="rating-pill is-muted">No reviews yet</span>
+                      )}
+                      <span className="result-open">
+                        Details <ArrowUpRight aria-hidden="true" />
+                      </span>
+                    </div>
+                  </div>
+                );
+              })
+            ) : (
+              <div className="empty-state">
+                <Search aria-hidden="true" />
+                <h2>No matching places</h2>
+                <p>
+                  Try another name, address, category or location. Coverage is currently limited to
+                  imported OpenStreetMap records.
+                </p>
+                <button type="button" className="btn btn-sm" onClick={reset}>
+                  Clear filters
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="panel-footer">
+            <button type="button" className="btn btn-sm" onClick={() => openReview(active)}>
+              <MapPin aria-hidden="true" />
+              Can’t find it? Request a place
+            </button>
+            <p className="panel-credit">
+              {coverage.placeCount} places · {coverage.publishedReviewCount} published reviews ·
+              place facts ©{" "}
               <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
                 OpenStreetMap contributors
               </a>{" "}
-              ({coverage.sourceLicense ?? "ODbL"}). Reviews are independent user opinions.
-              {hasOsmExport && (
-                <>
-                  {" "}
-                  <a href="/data.osm.json" className="underline">
-                    Download the source extract
-                  </a>
-                  .
-                </>
-              )}
+              ({coverage.sourceLicense ?? "ODbL"}).
             </p>
           </div>
-        </section>
-        <section className="map-area" aria-label="Map of places">
-          <MapView places={places} selectedId={active?.id ?? null} onSelect={setSelected} />
-          <div className="map-note">
-            <MapPin />
-            <span>
-              {coverage.placeCount} places · {coverage.publishedReviewCount} published reviews
+        </aside>
+      )}
+
+      {mode === "reputation" && (
+        <div className="map-legend" role="note" aria-label="Reputation legend">
+          <strong>Reputation</strong>
+          {LEGEND.map((item) => (
+            <span key={item.label} className="legend-item">
+              <span className="legend-dot" style={{ background: item.color }} />
+              {item.label}
             </span>
-          </div>
-          {active && (
-            <div className="map-selection">
-              <div className="flex justify-between gap-2">
-                <h2>{active.name}</h2>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Dismiss selected place"
-                  onClick={() => setSelected(null)}
-                >
-                  <ChevronDown />
-                </Button>
-              </div>
+          ))}
+        </div>
+      )}
+
+      {active && (
+        <div
+          className="place-preview"
+          style={
+            {
+              "--rep-accent": reputation.get(active.id)?.accent,
+              "--rep-surface": reputation.get(active.id)?.surface,
+            } as React.CSSProperties
+          }
+        >
+          <div className="place-preview-head">
+            <MarkerIcon
+              category={active.category}
+              size={30}
+              selected
+              accent={mode === "reputation" ? reputation.get(active.id)?.accent : undefined}
+            />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <h2>{active.name}</h2>
               <p>
                 {active.categoryLabel}
-                {active.address ? ` · ${active.address}` : ""}
+                {active.locality ? ` · ${active.locality}` : ""}
               </p>
-              <Button variant="outline" asChild>
-                <Link to="/places/$slug" params={{ slug: active.slug }}>
-                  View place & reviews
-                  <ArrowUpRight />
-                </Link>
-              </Button>
             </div>
-          )}
-        </section>
-      </main>
+            <button
+              type="button"
+              className="panel-toggle"
+              aria-label="Dismiss selected place"
+              onClick={() => setSelected(null)}
+            >
+              <ChevronUp aria-hidden="true" style={{ transform: "rotate(180deg)" }} />
+            </button>
+          </div>
+          <div className="place-preview-rating">
+            {active.averageRating !== null ? (
+              <>
+                <span className="rating-pill">
+                  <Star aria-hidden="true" />
+                  {active.averageRating.toFixed(1)}
+                </span>
+                <span>
+                  {active.reviewCount} published {active.reviewCount === 1 ? "review" : "reviews"}
+                </span>
+              </>
+            ) : (
+              <span>No published reviews yet</span>
+            )}
+          </div>
+          <div className="place-preview-actions">
+            <button type="button" className="btn btn-sm" onClick={() => openReview(active)}>
+              Write review
+            </button>
+            <Link
+              to="/places/$slug"
+              params={{ slug: active.slug }}
+              className="btn btn-sm btn-accent"
+            >
+              View place
+              <ArrowUpRight aria-hidden="true" />
+            </Link>
+          </div>
+        </div>
+      )}
+
       <WriteReview
         key={`${writing}-${writePlace?.id ?? "none"}`}
         open={writing}
@@ -332,6 +451,6 @@ export function Explore({ initialPlaces, categories, coverage, hasOsmExport }: P
           await router.invalidate();
         }}
       />
-    </>
+    </div>
   );
 }
