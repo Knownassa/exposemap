@@ -71,7 +71,7 @@ export function getProviderAvailability(): ProviderInfo[] {
       id: "photon",
       name: "Photon",
       capabilities: ["discovery", "autocomplete", "reverse-geocode"],
-      status: statusFor(process.env["PHOTON_BASE_URL"], photonEnabled),
+      status: photonEnabled ? "available" : "disabled",
       attribution: "Komoot Photon",
     },
     {

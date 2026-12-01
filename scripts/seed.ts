@@ -30,6 +30,7 @@ interface SeedFile {
   licenseUrl: string;
   osmTimestamp: string;
   bbox: { west: number; south: number; east: number; north: number };
+  countryCode?: string;
   places: SeedPlace[];
 }
 
@@ -45,9 +46,11 @@ function slugify(value: string): string {
 }
 
 async function main() {
+  const seedFile = process.argv[2] ?? "places-bloomsbury.json";
   const seed = JSON.parse(
-    await readFile(path.join(process.cwd(), "db", "seed", "places-bloomsbury.json"), "utf8"),
+    await readFile(path.join(process.cwd(), "db", "seed", seedFile), "utf8"),
   ) as SeedFile;
+  const countryCode = seed.countryCode ?? (seedFile.includes("dhaka") ? "BD" : "GB");
 
   const pool = new Pool({ connectionString: DATABASE_URL, max: 2 });
   const client = await pool.connect();
@@ -61,7 +64,7 @@ async function main() {
              attribution = excluded.attribution, metadata = excluded.metadata
        returning id`,
       [
-        `bloomsbury-london-${seed.osmTimestamp}`,
+        `${seedFile.replace(/\.json$/, "")}-${seed.osmTimestamp}`,
         `https://www.openstreetmap.org/#map=16/${((seed.bbox.south + seed.bbox.north) / 2).toFixed(4)}/${((seed.bbox.west + seed.bbox.east) / 2).toFixed(4)}`,
         seed.license,
         seed.attribution,
@@ -101,12 +104,12 @@ async function main() {
       const result = await client.query<{ id: string }>(
         `insert into places (
            slug, name, category_id, organization_id, location, longitude, latitude,
-           locality, address, postcode, website, phone, source_record_id,
+           locality, address, postcode, country_code, website, phone, source_record_id,
            source_kind, source_external_id, source_url, verification
          ) values (
            $1, $2, $3, $4,
            ST_SetSRID(ST_MakePoint($5, $6), 4326)::geography, $5, $6,
-           $7, $8, $9, $10, $11, $12,
+           $7, $8, $9, $15, $10, $11, $12,
            'openstreetmap', $13, $14, 'imported'
          )
          on conflict (source_kind, source_external_id) do update set
@@ -119,6 +122,7 @@ async function main() {
            locality = excluded.locality,
            address = excluded.address,
            postcode = excluded.postcode,
+           country_code = excluded.country_code,
            website = excluded.website,
            phone = excluded.phone,
            source_record_id = excluded.source_record_id,
@@ -139,6 +143,7 @@ async function main() {
           sourceId,
           place.sourceExternalId,
           place.sourceUrl,
+          countryCode,
         ],
       );
       const placeId = result.rows[0]!.id;
@@ -151,8 +156,8 @@ async function main() {
       await client.query(
         `insert into place_addresses
            (place_id, line1, locality, postcode, country_code, is_current, source_record_id)
-         values ($1, $2, $3, $4, 'GB', true, $5)`,
-        [placeId, place.address, place.locality, place.postcode, sourceId],
+         values ($1, $2, $3, $4, $6, true, $5)`,
+        [placeId, place.address, place.locality, place.postcode, sourceId, countryCode],
       );
 
       await client.query(

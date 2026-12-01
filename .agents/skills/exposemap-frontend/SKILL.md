@@ -33,13 +33,21 @@ Never add:
 - one-off page colours that bypass semantic tokens;
 - fake place records or fictional reviews in production paths.
 
+## Map performance
+
+- Point markers use GPU-accelerated MapLibre circle layers, not DOM markers.
+- Selected place highlight uses `setFeatureState` on the `exposemap-points` layer.
+- User position is rendered via the `exposemap-user-position` GPU circle layer.
+- Cluster layer handles 30+ places automatically.
+- Do not reintroduce DOM markers for point data.
+
 ## Routes and screens
 
 | Route | Expectation |
 | --- | --- |
 | `/` | Redirect to `/explore` |
-| `/explore` | Search, category filter, results list and dominant map share selection |
-| `/places/$slug` | Factual place header, source, rating only when reviews exist, readable reviews |
+| `/explore` | Search, category filter, results list and dominant map share selection, progressive discovery (local + external providers) |
+| `/places/$slug` | Factual place header, source, rating only when reviews exist, readable reviews, reputation timeline, nearby alternatives |
 | `/moderation` | Private, role-gated, `noindex, nofollow` |
 
 Explore desktop: results column roughly 380–440 px, flexible map. Mobile: explicit

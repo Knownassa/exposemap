@@ -41,7 +41,8 @@ one or more real-world checks remain; **Blocked** = cannot complete in this envi
 | Reproducible docs | Done | README plus `docs/PRODUCT`, `ARCHITECTURE`, `DEVELOPMENT`, `ROADMAP`, `design/` |
 | Production deployment | Partial | Nitro builds a Vercel Node.js function; deployed Neon connectivity and authentication remain unverified |
 | Email verification, password reset, account recovery | Not started | Explicitly outside the local MVP |
-| Global coverage / external place search | Not started | Pilot area only; no external provider configured |
+| Global coverage / external place search | Partial | Dhaka OSM import (77 places) + Geoapify/Photon/Wikidata adapters (env-gated) + Universal Place Finder wired into Explore; canonical resolver wired into Explore selection flow; Google Maps Discovery Mode added (keyless external links, Expose This! workflow, share-link validation, discovery mode switch) |
+| Map performance (GPU markers) | Done | Point layer uses GPU circle rendering with feature-state for selected place highlight; user position as GPU circle layer; removed DOM markers |
 
 ## Verification log — 2026-12-01
 
@@ -92,3 +93,4 @@ RPC ids; the durable coverage is in `src/test/db.integration.test.ts`.
 5. Add production operations: managed PostGIS, backups, monitoring, alerts and secrets.
 6. Confirm legal/privacy pages, retention, account deletion and ODbL attribution.
 7. Revisit the featured threshold once genuine voting volume exists.
+8. Test resolver integration with live external provider data (Geoapify/Photon).

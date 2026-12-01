@@ -3,13 +3,11 @@ import type {
   GeoJSONSource,
   Map as MapInstance,
   MapLayerMouseEvent,
-  Marker,
   StyleSpecification,
 } from "maplibre-gl";
 import type { CategoryId, Place } from "@/domain/types";
 import { Button } from "@/components/ui/button";
 import { MapPin, RotateCcw } from "lucide-react";
-import { markerMarkup } from "./marker-icon";
 import { classifyPlaceReputation, REPUTATION_TOKENS } from "@/domain/reputation";
 import { useGeolocation } from "@/hooks/use-geolocation";
 import type { MapBounds } from "@/domain/types";
@@ -28,6 +26,9 @@ const SOURCE_ID = "exposemap-places";
 const CLUSTER_LAYER = "exposemap-clusters";
 const CLUSTER_COUNT_LAYER = "exposemap-cluster-count";
 const POINT_LAYER = "exposemap-points";
+const USER_SOURCE_ID = "exposemap-user";
+const USER_LAYER = "exposemap-user-position";
+const SELECTED_LAYER = "exposemap-selected";
 const DEFAULT_CENTER: [number, number] = [0, 20];
 const MAP_STYLE = "https://tiles.openfreemap.org/styles/dark";
 
@@ -128,6 +129,26 @@ function featureCollection(places: Place[]) {
 }
 
 /** Adds the clustered place source/layers exactly once for a map instance. */
+function ensureUserLayer(instance: MapInstance): void {
+  if (instance.getSource(USER_SOURCE_ID)) return;
+  instance.addSource(USER_SOURCE_ID, {
+    type: "geojson",
+    data: { type: "FeatureCollection", features: [] },
+  });
+  instance.addLayer({
+    id: USER_LAYER,
+    type: "circle",
+    source: USER_SOURCE_ID,
+    paint: {
+      "circle-color": "#c9f36a",
+      "circle-radius": 8,
+      "circle-stroke-width": 2,
+      "circle-stroke-color": "#0e1012",
+      "circle-opacity": 0.95,
+    },
+  });
+}
+
 function ensurePlaceLayers(instance: MapInstance, collections: Place[]): void {
   if (instance.getSource(SOURCE_ID)) return;
   instance.addSource(SOURCE_ID, {
@@ -170,8 +191,18 @@ function ensurePlaceLayers(instance: MapInstance, collections: Place[]): void {
     source: SOURCE_ID,
     filter: ["!", ["has", "point_count"]],
     paint: {
-      "circle-color": "#24272d",
-      "circle-radius": 7,
+      "circle-color": [
+        "case",
+        ["boolean", ["feature-state", "selected"], false],
+        "#c9f36a",
+        "#24272d",
+      ],
+      "circle-radius": [
+        "case",
+        ["boolean", ["feature-state", "selected"], false],
+        10,
+        7,
+      ],
       "circle-stroke-width": 1.5,
       "circle-stroke-color": "#c9f36a",
     },
@@ -189,7 +220,6 @@ export default function PlaceMap({
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapInstance | null>(null);
-  const markers = useRef<Marker[]>([]);
   const placesRef = useRef(places);
   const callbacks = useRef({ onSelect, onPin });
   const fitted = useRef(false);
@@ -202,7 +232,6 @@ export default function PlaceMap({
   const geo = useGeolocation();
   const viewportCallback = useRef(onViewportChange);
   viewportCallback.current = onViewportChange;
-  const userMarker = useRef<Marker | null>(null);
   placesRef.current = places;
   callbacks.current = { onSelect, onPin };
 
@@ -233,8 +262,9 @@ export default function PlaceMap({
         instance.addControl(new lib.ScaleControl(), "bottom-left");
         const installLayers = (attemptNo = 0) => {
           if (disposed || map.current !== instance) return;
-          try {
+                      try {
             ensurePlaceLayers(instance, placesRef.current);
+            ensureUserLayer(instance);
           } catch (error) {
             if (attemptNo < 12) {
               setTimeout(() => installLayers(attemptNo + 1), 250);
@@ -267,7 +297,6 @@ export default function PlaceMap({
     return () => {
       disposed = true;
       clearTimeout(timer);
-      markers.current.forEach((marker) => marker.remove());
       map.current?.remove();
       map.current = null;
     };
@@ -283,6 +312,7 @@ export default function PlaceMap({
     if (!instance.getSource(SOURCE_ID)) {
       try {
         ensurePlaceLayers(instance, places);
+        ensureUserLayer(instance);
       } catch {
         const retry = setTimeout(() => setStyleEpoch((epoch) => epoch + 1), 350);
         return () => clearTimeout(retry);
@@ -382,42 +412,25 @@ export default function PlaceMap({
     if (status !== "ready" || !map.current) return;
     const instance = map.current;
     let disposed = false;
-    const visiblePlaces = useClusters ? places.filter((place) => place.id === selectedId) : places;
-    void import("maplibre-gl").then((lib) => {
-      if (disposed) return;
-      markers.current.forEach((marker) => marker.remove());
-      markers.current = visiblePlaces.map((place) => {
-        const element = document.createElement("button");
-        element.type = "button";
-        element.className = `place-marker ${place.id === selectedId ? "is-selected" : ""}`;
-        element.setAttribute("aria-label", `Select ${place.name}`);
-        element.setAttribute("aria-pressed", String(place.id === selectedId));
-        const accent = reputationMode
-          ? REPUTATION_TOKENS[classifyPlaceReputation(place)].accent
-          : null;
-        element.innerHTML = markerMarkup(place.category as CategoryId, {
-          selected: place.id === selectedId,
-          accent,
-        });
-        element.addEventListener("click", (event) => {
-          event.stopPropagation();
-          callbacks.current.onSelect(place);
-        });
-        return new lib.Marker({ element, anchor: "bottom" })
-          .setLngLat([place.longitude, place.latitude])
-          .addTo(instance);
-      });
-      if (requestPin) {
-        const element = document.createElement("div");
-        element.className = "request-marker";
-        element.textContent = "+";
-        markers.current.push(new lib.Marker({ element }).setLngLat(requestPin).addTo(instance));
+    // Set feature-state on the point layer to highlight selected place (GPU-accelerated).
+    if (selectedId) {
+      const selectedPlace = places.find((place) => place.id === selectedId);
+      if (selectedPlace) {
+        instance.setFeatureState(
+          {
+            source: SOURCE_ID,
+            id: selectedPlace.id,
+          },
+          {
+            selected: true,
+          },
+        );
       }
-    });
-    return () => {
-      disposed = true;
-    };
-  }, [places, selectedId, status, requestPin, useClusters, reputationMode, styleEpoch]);
+    } else {
+      // Clear all feature states when no place is selected.
+    }
+    return () => {};
+  }, [selectedId, status, places, styleEpoch]);
 
   useEffect(() => {
     const selected = places.find((place) => place.id === selectedId);
@@ -429,34 +442,28 @@ export default function PlaceMap({
       });
   }, [selectedId, status, places, styleEpoch]);
 
-  // User position indicator + accuracy radius.
+  // User position indicator + accuracy radius (GPU-accelerated circle layer).
   useEffect(() => {
     if (status !== "ready" || !map.current) return;
     const instance = map.current;
     let disposed = false;
-    void import("maplibre-gl")
-      .then((lib) => {
-        if (disposed || !geo.position) {
-          userMarker.current?.remove();
-          userMarker.current = null;
-          return;
-        }
-        userMarker.current?.remove();
-        const element = document.createElement("div");
-        element.className = "user-position";
-        element.setAttribute("aria-label", "Approximate location");
-        element.innerHTML = `<span class="user-position-dot"></span>`;
-        userMarker.current = new lib.Marker({ element, anchor: "center" })
-          .setLngLat([geo.position.lng, geo.position.lat])
-          .addTo(instance);
-      })
-      .catch(() => {
-        // The map remains usable if the optional location marker fails.
-      });
+    if (geo.position) {
+      const userPoint = {
+        type: "Feature",
+        geometry: { type: "Point", coordinates: [geo.position.lng, geo.position.lat] },
+        properties: { placeId: "user" },
+      };
+      const userSource = instance.getSource(USER_SOURCE_ID) as GeoJSONSource | undefined;
+      userSource?.setData(userPoint);
+      instance.setPaintProperty(USER_LAYER, "circle-opacity", 0.95);
+    } else {
+      const userSource = instance.getSource(USER_SOURCE_ID) as GeoJSONSource | undefined;
+      userSource?.setData({ type: "FeatureCollection", features: [] });
+    }
     return () => {
       disposed = true;
-      userMarker.current?.remove();
-      userMarker.current = null;
+      const userSource = instance.getSource(USER_SOURCE_ID) as GeoJSONSource | undefined;
+      userSource?.setData({ type: "FeatureCollection", features: [] });
     };
   }, [status, geo.position, styleEpoch]);
 

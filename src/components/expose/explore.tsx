@@ -17,9 +17,10 @@ import { Header } from "./header";
 import { WriteReview } from "./write-review";
 import { MapView } from "./map-view";
 import { MarkerIcon } from "./marker-icon";
+import { ExposeThis } from "./expose-this";
 import { classifyPlaceReputation, REPUTATION_TOKENS } from "@/domain/reputation";
 import type { Category, CategoryId, MapBounds, Place } from "@/domain/types";
-import { searchPlacesFn } from "@/api/places";
+import { searchPlacesFn, discoverPlacesFn, resolvePlaceFn } from "@/api/places";
 import { googleMapsSearchUrl } from "@/lib/external-search";
 
 interface Coverage {
@@ -53,11 +54,13 @@ export function Explore({ initialPlaces, categories, coverage }: Props) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const [mode, setMode] = useState<"explore" | "reputation">("explore");
+  const [discoveryMode, setDiscoveryMode] = useState<"exposemap" | "google">("exposemap");
   const [selected, setSelected] = useState<Place | null>(null);
   const [sheet, setSheet] = useState<"peek" | "open">("peek");
   const [collapsed, setCollapsed] = useState(false);
   const [writing, setWriting] = useState(false);
   const [writePlace, setWritePlace] = useState<Place | null>(null);
+  const [exposeThisOpen, setExposeThisOpen] = useState(false);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
   const firstSearch = useRef(true);
@@ -96,6 +99,28 @@ export function Explore({ initialPlaces, categories, coverage }: Props) {
       })
         .then((results) => {
           if (!cancelled) setPlaces(results);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setSearchError("Search is temporarily unavailable. Existing results remain visible.");
+          }
+        });
+      discoverPlacesFn({
+        signal: controller.signal,
+        data: {
+          query,
+          ...(category ? { category: category as CategoryId } : {}),
+        },
+      })
+        .then((result) => {
+          if (!cancelled) {
+            const externalResults = result.external ?? [];
+            setPlaces((prev) => {
+              const existingIds = new Set(prev.map((p) => p.id));
+              const merged = externalResults.filter((p) => !existingIds.has(p.id));
+              return [...prev, ...merged];
+            });
+          }
         })
         .catch(() => {
           if (!cancelled) {
@@ -178,7 +203,56 @@ export function Explore({ initialPlaces, categories, coverage }: Props) {
     setCategory("");
   }
 
-  function select(place: Place) {
+  async function select(place: Place) {
+    // If the place has an external source provider, resolve/create canonical place first.
+    if (place.source && place.source.provider && place.source.provider !== "openstreetmap") {
+      try {
+        const result = await resolvePlaceFn({
+          data: {
+            name: place.name,
+            latitude: place.latitude,
+            longitude: place.longitude,
+            category: place.category,
+            sourceProvider: place.source.provider,
+            sourceExternalId: place.source.externalId ?? place.id,
+            sourceUrl: place.source.url ?? null,
+            address: place.address ?? null,
+            website: place.website ?? null,
+            aliases: [],
+            countryCode: null,
+          },
+        });
+
+        // Navigate based on resolution status.
+        if (result.status === "existing" || result.status === "created") {
+          setSelected(place);
+          router.navigate({
+            to: "/places/$slug",
+            params: { slug: result.slug },
+          });
+        } else if (result.status === "duplicate") {
+          // Navigate to the first duplicate candidate.
+          if (result.duplicateCandidates?.[0]) {
+            setSelected(place);
+            router.navigate({
+              to: "/places/$slug",
+              params: { slug: result.duplicateCandidates[0].slug },
+            });
+          }
+        } else if (result.status === "uncertain") {
+          // Close to existing but not certain — return the uncertain match.
+          setSelected(place);
+          router.navigate({
+            to: "/places/$slug",
+            params: { slug: result.slug },
+          });
+        }
+      } catch {
+        // Resolver failed; fall through to default selection behavior.
+      }
+    }
+
+    // Default: just select the place.
     setSelected(place);
   }
 
@@ -279,24 +353,66 @@ export function Explore({ initialPlaces, categories, coverage }: Props) {
             )}
           </div>
 
-          <div className="segmented" role="group" aria-label="Map layer">
+          <div className="segmented" role="group" aria-label="Discovery mode">
             <button
               type="button"
-              aria-pressed={mode === "explore"}
-              onClick={() => setMode("explore")}
+              aria-pressed={discoveryMode === "exposemap"}
+              onClick={() => setDiscoveryMode("exposemap")}
             >
               <Compass aria-hidden="true" />
-              Explore
+              ExposeMap
             </button>
             <button
               type="button"
-              aria-pressed={mode === "reputation"}
-              onClick={() => setMode("reputation")}
+              aria-pressed={discoveryMode === "google"}
+              onClick={() => setDiscoveryMode("google")}
             >
-              <Star aria-hidden="true" />
-              Reputation
+              <ExternalLink aria-hidden="true" />
+              Google discovery
             </button>
           </div>
+
+          {discoveryMode === "google" && (
+            <div className="notice" style={{ margin: "0 16px 8px" }}>
+              <strong>Google discovery mode</strong>
+              <p style={{ marginTop: 4, fontSize: 12 }}>
+                Search places using Google's normal experience. ExposeMap cannot read Google's
+                internal results. Use the <strong>Expose This!</strong> button to submit a Google
+                Maps link for independent resolution.
+              </p>
+              <a
+                href={googleMapsSearchUrl(query || "")}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-sm btn-ghost"
+                style={{ marginTop: 8 }}
+              >
+                <ExternalLink aria-hidden="true" />
+                Open Google Maps
+              </a>
+            </div>
+          )}
+
+          {discoveryMode === "exposemap" && (
+            <div className="segmented" role="group" aria-label="Map layer">
+              <button
+                type="button"
+                aria-pressed={mode === "explore"}
+                onClick={() => setMode("explore")}
+              >
+                <Compass aria-hidden="true" />
+                Explore
+              </button>
+              <button
+                type="button"
+                aria-pressed={mode === "reputation"}
+                onClick={() => setMode("reputation")}
+              >
+                <Star aria-hidden="true" />
+                Reputation
+              </button>
+            </div>
+          )}
 
           <div className="chips" role="group" aria-label="Filter by category">
             <button
@@ -469,6 +585,14 @@ export function Explore({ initialPlaces, categories, coverage }: Props) {
               <MapPin aria-hidden="true" />
               Can’t find it? Request a place
             </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-accent"
+              onClick={() => setExposeThisOpen(true)}
+            >
+              <ExternalLink aria-hidden="true" />
+              Expose This!
+            </button>
             <p className="panel-credit">
               {coverage.placeCount} places · {coverage.publishedReviewCount} published reviews ·
               place facts ©{" "}
@@ -565,6 +689,18 @@ export function Explore({ initialPlaces, categories, coverage }: Props) {
         places={places}
         onSubmitted={async () => {
           await router.invalidate();
+        }}
+      />
+
+      <ExposeThis
+        open={exposeThisOpen}
+        onOpenChange={setExposeThisOpen}
+        places={places}
+        onResolved={async (slug) => {
+          router.navigate({
+            to: "/places/$slug",
+            params: { slug },
+          });
         }}
       />
     </div>
