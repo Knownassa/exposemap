@@ -59,7 +59,7 @@ export function AuthDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="bg-card w-[calc(100%-32px)] rounded-lg sm:max-w-md">
+      <DialogContent className="bg-card w-[calc(100%-32px)] rounded-lg sm:max-w-md max-h-[90dvh] overflow-y-auto">
         <DialogTitle>{mode === "sign-up" ? "Create a private account" : "Sign in"}</DialogTitle>
         <DialogDescription>
           Public browsing stays open. An account is required to publish reviews and vote. Your

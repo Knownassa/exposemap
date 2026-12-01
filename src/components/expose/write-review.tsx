@@ -31,6 +31,8 @@ const RELATIONSHIPS = [
   "Other",
 ] as const;
 
+const ratingLabels = ["Very poor", "Poor", "Mixed", "Good", "Excellent"] as const;
+
 type Relationship = (typeof RELATIONSHIPS)[number];
 
 export function WriteReview({
@@ -181,7 +183,7 @@ export function WriteReview({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto bg-card sm:max-w-xl w-[calc(100%-32px)] rounded-lg">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto bg-card sm:max-w-xl w-[calc(100%-32px)] rounded-lg max-h-full">
         <DialogTitle>
           {step === "place"
             ? "Start with a confirmed place"
@@ -404,7 +406,7 @@ export function WriteReview({
         )}
 
         {step === "review" && (
-          <form className="flow-form" onSubmit={submitReview}>
+          <form className="flow-form" onSubmit={submitReview} style={{ padding: 0 }}>
             {confirmed ? (
               <div className="flow-place">
                 <MapPin className="text-primary" />
@@ -432,21 +434,26 @@ export function WriteReview({
             )}
             <fieldset>
               <legend className="font-semibold text-sm mb-2">Your place rating</legend>
-              <div className="flex gap-2">
+              <div className="rating-selector" role="group" aria-label="Star rating">
                 {[1, 2, 3, 4, 5].map((value) => (
-                  <Button
+                  <button
                     key={value}
                     type="button"
-                    variant={rating === value ? "secondary" : "outline"}
-                    size="icon"
-                    aria-label={`${value} star${value > 1 ? "s" : ""}`}
+                    className={`rating-star-btn ${rating === value ? "is-selected" : ""} ${value <= rating ? "is-filled" : ""}`}
+                    aria-label={`${value} star${value > 1 ? "s" : ""}: ${ratingLabels[value - 1]}`}
                     aria-pressed={rating === value}
                     onClick={() => setRating(value)}
                   >
-                    <Star className={value <= rating ? "fill-primary text-primary" : ""} />
-                  </Button>
+                    <Star aria-hidden="true" />
+                    <span className="rating-star-label">{ratingLabels[value - 1]}</span>
+                  </button>
                 ))}
               </div>
+              {rating > 0 && (
+                <p className="form-help" style={{ marginTop: 6 }}>
+                  {ratingLabels[rating - 1]}
+                </p>
+              )}
             </fieldset>
             <label className="form-field">
               Review title
