@@ -9,6 +9,11 @@ export default defineConfig({
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.{test,spec}.{ts,tsx}"],
+    env: {
+      DATABASE_URL:
+        process.env["TEST_DATABASE_URL"] ??
+        "postgres://exposemap:exposemap@127.0.0.1:55432/exposemap_test",
+    },
   },
   resolve: {
     alias: { "@": path.resolve(__dirname, "./src") },

@@ -11,9 +11,11 @@ import {
 import { useEffect, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
+import { AuthProvider } from "@/components/expose/auth-context";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
+import { getViewerFn } from "@/api/auth";
 
 function NotFoundComponent() {
   return (
@@ -76,6 +78,7 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
 }
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
+  loader: () => getViewerFn(),
   head: () => ({
     // Replace these placeholders with the app's name and description when first building the app.
     // Each content route, / included, must still set its own head(). Never add og:image or
@@ -86,13 +89,12 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { title: "ExposeMap" },
       {
         name: "description",
-        content: "Independent place and organization reviews — ExposeMap prototype.",
+        content: "Independent place and organization reviews, mapped to real places.",
       },
-      { name: "robots", content: "noindex, nofollow" },
       { property: "og:title", content: "ExposeMap" },
       {
         property: "og:description",
-        content: "Independent place and organization reviews — ExposeMap prototype.",
+        content: "Independent place and organization reviews, mapped to real places.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -127,11 +129,14 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const viewer = Route.useLoaderData();
 
   return (
     <QueryClientProvider client={queryClient}>
-      {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-      <Outlet />
+      <AuthProvider initialViewer={viewer}>
+        {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
+        <Outlet />
+      </AuthProvider>
     </QueryClientProvider>
   );
 }

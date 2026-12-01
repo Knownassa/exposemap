@@ -1,83 +1,155 @@
-import { useMemo, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useRouter } from "@tanstack/react-router";
 import {
-  Building2,
-  GraduationCap,
-  Hospital,
-  Store,
-  HeartHandshake,
-  MapPin,
-  SlidersHorizontal,
   ArrowUpRight,
-  Star,
-  Search,
+  Building2,
+  ChevronDown,
+  Factory,
+  GraduationCap,
+  HeartHandshake,
+  Hotel,
+  Landmark,
   List,
   Map as MapIcon,
-  LocateFixed,
-  ChevronDown,
+  MapPin,
+  Search,
+  SlidersHorizontal,
+  Star,
+  Store,
+  Trees,
+  Utensils,
+  Bus,
+  Wrench,
+  School,
+  Hospital,
 } from "lucide-react";
+
 import { Header } from "./header";
 import { WriteReview } from "./write-review";
 import { MapView } from "./map-view";
 import { Button } from "@/components/ui/button";
-import { categories, places, reviews, isDemo } from "@/data/demo";
-import type { Category, Place } from "@/domain/types";
-import { placeRating } from "@/domain/reviews";
-const categoryIcons = {
-  "Offices & Organizations": Building2,
-  Universities: GraduationCap,
-  Hospitals: Hospital,
-  Shops: Store,
-  "Community & NGOs": HeartHandshake,
+import type { Category, CategoryId, Place } from "@/domain/types";
+import { searchPlacesFn } from "@/api/places";
+
+interface Coverage {
+  placeCount: number;
+  categoryCount: number;
+  publishedReviewCount: number;
+  sourceAttribution: string | null;
+  sourceLicense: string | null;
+  osmTimestamp: string | null;
+}
+
+interface Props {
+  initialPlaces: Place[];
+  categories: Category[];
+  coverage: Coverage;
+}
+
+const categoryIcons: Record<CategoryId, typeof Building2> = {
+  "offices-organizations": Building2,
+  universities: GraduationCap,
+  "hospitals-healthcare": Hospital,
+  shops: Store,
+  "community-ngos": HeartHandshake,
+  "restaurants-cafes": Utensils,
+  hotels: Hotel,
+  government: Landmark,
+  schools: School,
+  "factories-industry": Factory,
+  services: Wrench,
+  culture: Trees,
+  transport: Bus,
+  other: MapPin,
 };
-export function Explore() {
+
+export function Explore({ initialPlaces, categories, coverage }: Props) {
+  const router = useRouter();
+  const [places, setPlaces] = useState(initialPlaces);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
-  const [region, setRegion] = useState("london");
   const [selected, setSelected] = useState<Place | null>(null);
   const [view, setView] = useState<"map" | "list">("map");
   const [writing, setWriting] = useState(false);
-  const filtered = useMemo(
-    () =>
-      places.filter(
-        (p) =>
-          (!category || p.category === category) &&
-          `${p.name} ${p.category} ${p.locality}`
-            .toLowerCase()
-            .includes(query.trim().toLowerCase()),
-      ),
-    [query, category],
-  );
-  const active = selected && filtered.some((p) => p.id === selected.id) ? selected : null;
+  const [writePlace, setWritePlace] = useState<Place | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState("");
+  const firstSearch = useRef(true);
+
+  useEffect(() => {
+    if (firstSearch.current && !query && !category) {
+      firstSearch.current = false;
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setSearching(true);
+      setSearchError("");
+      searchPlacesFn({
+        data: {
+          query,
+          ...(category ? { category: category as CategoryId } : {}),
+          limit: 300,
+        },
+      })
+        .then((results) => {
+          if (!controller.signal.aborted) setPlaces(results);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setSearchError("Search is temporarily unavailable. Existing results remain visible.");
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setSearching(false);
+        });
+    }, 220);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [query, category]);
+
+  const active = selected && places.some((place) => place.id === selected.id) ? selected : null;
+
   function reset() {
     setQuery("");
     setCategory("");
   }
+
+  function openReview(place: Place | null) {
+    setWritePlace(place);
+    setWriting(true);
+  }
+
+  const resultLabel = useMemo(() => {
+    const placeWord = places.length === 1 ? "place" : "places";
+    return `${places.length} ${placeWord}${category ? ` · ${categories.find((item) => item.id === category)?.label ?? category}` : " · All categories"}`;
+  }, [places.length, category, categories]);
+
   return (
     <>
-      <Header query={query} onQuery={setQuery} onWrite={() => setWriting(true)} />
+      <Header query={query} onQuery={setQuery} onWrite={() => openReview(active)} />
       <div className="explore-filters">
         <label className="filter-control">
           <MapPin aria-hidden="true" />
-          <select
-            aria-label="Location area"
-            value={region}
-            onChange={(e) => setRegion(e.target.value)}
-          >
-            <option value="london">London map area</option>
-            <option value="global">Worldwide</option>
-          </select>
+          <span className="visually-hidden">Location coverage</span>
+          <span className="coverage-label">
+            Bloomsbury, London · {coverage.placeCount} imported
+          </span>
         </label>
         <label className="filter-control">
           <SlidersHorizontal aria-hidden="true" />
           <select
             aria-label="Place category"
             value={category}
-            onChange={(e) => setCategory(e.target.value)}
+            onChange={(event) => setCategory(event.target.value)}
           >
             <option value="">All categories</option>
-            {categories.map((c) => (
-              <option key={c}>{c}</option>
+            {categories.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
             ))}
           </select>
         </label>
@@ -87,7 +159,9 @@ export function Explore() {
           </Button>
         )}
         <div className="filter-spacer" />
-        <span className="subtle-label filter-summary">Global places & organizations</span>
+        <span className="subtle-label filter-summary" aria-live="polite">
+          {searching ? "Searching…" : resultLabel}
+        </span>
         <div className="mobile-view-switch" aria-label="Exploration view">
           <Button
             variant={view === "map" ? "outline" : "ghost"}
@@ -103,7 +177,7 @@ export function Explore() {
             onClick={() => setView("list")}
           >
             <List />
-            List ({filtered.length})
+            List ({places.length})
           </Button>
         </div>
       </div>
@@ -114,15 +188,16 @@ export function Explore() {
               <span>Explore the map</span>
             </div>
             <h1>Explore places</h1>
-            <p>
-              {filtered.length} {isDemo ? "fictional demo places" : "places"}
-              {category ? ` · ${category}` : " · All categories"}
-            </p>
+            <p aria-live="polite">{searching ? "Searching the directory…" : resultLabel}</p>
+            {searchError && (
+              <p className="notice notice-warn mt-3" role="status">
+                {searchError}
+              </p>
+            )}
           </div>
-          {filtered.length ? (
-            filtered.map((place) => {
-              const Icon = categoryIcons[place.category as Category];
-              const rating = placeRating(reviews.filter((r) => r.placeId === place.id));
+          {places.length ? (
+            places.map((place) => {
+              const Icon = categoryIcons[place.category] ?? MapPin;
               return (
                 <article
                   key={place.id}
@@ -130,7 +205,7 @@ export function Explore() {
                 >
                   <div className="result-top">
                     <div className="category-icon">
-                      <Icon size={20} />
+                      <Icon size={20} aria-hidden="true" />
                     </div>
                     <div>
                       <h2 className="result-name">
@@ -138,24 +213,28 @@ export function Explore() {
                           {place.name}
                         </Link>
                       </h2>
-                      <p className="result-category">{place.category}</p>
+                      <p className="result-category">{place.categoryLabel}</p>
                     </div>
                   </div>
                   <div className="rating-line">
-                    {rating.average !== null ? (
+                    {place.averageRating !== null ? (
                       <>
                         <Star />
-                        <strong>{rating.average.toFixed(1)}</strong>
+                        <strong>{place.averageRating.toFixed(1)}</strong>
                         <span className="rating-count">
-                          · {rating.count} fictional {rating.count === 1 ? "review" : "reviews"}
+                          · {place.reviewCount} published{" "}
+                          {place.reviewCount === 1 ? "review" : "reviews"}
                         </span>
                       </>
                     ) : (
-                      <span className="rating-count">No reviews yet</span>
+                      <span className="rating-count">No published reviews yet</span>
                     )}
                   </div>
                   <div className="result-meta">
-                    <p>Fictional place · Address unavailable</p>
+                    <p>
+                      {place.address ?? place.locality ?? "Address unavailable"}
+                      {place.source.provider === "openstreetmap" ? " · OpenStreetMap" : ""}
+                    </p>
                     <Button
                       variant="ghost"
                       aria-label={`Show ${place.name} on map`}
@@ -174,38 +253,39 @@ export function Explore() {
           ) : (
             <div className="empty-state">
               <Search size={28} />
-              <h2>{isDemo ? "No matching places" : "No live places yet"}</h2>
+              <h2>No matching places</h2>
               <p>
-                {isDemo
-                  ? "Try another name or category. This preview only searches the fictional demo collection."
-                  : "The public place repository is not connected."}
+                Try another name, address or category. This pilot imports a real OpenStreetMap
+                extract for central Bloomsbury, London, so coverage is intentionally limited.
               </p>
-              {isDemo && (
-                <Button variant="outline" onClick={reset}>
-                  Clear filters
-                </Button>
-              )}
+              <Button variant="outline" onClick={reset}>
+                Clear filters
+              </Button>
             </div>
           )}
           <div className="list-footer">
             <p>Can’t find the place you’re looking for?</p>
-            <Button variant="link" onClick={() => setWriting(true)}>
+            <Button variant="link" onClick={() => openReview(active)}>
               Request a missing place
               <ArrowUpRight />
             </Button>
-            <p className="mt-3">Demo coordinates are illustrative, not real business locations.</p>
+            <p className="mt-3">
+              Place facts ©{" "}
+              <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
+                OpenStreetMap contributors
+              </a>{" "}
+              ({coverage.sourceLicense ?? "ODbL"}). Reviews are independent user opinions.
+            </p>
           </div>
         </section>
         <section className="map-area" aria-label="Map of places">
-          <MapView
-            places={filtered}
-            selectedId={active?.id ?? null}
-            onSelect={setSelected}
-            global={region === "global"}
-          />
+          <MapView places={places} selectedId={active?.id ?? null} onSelect={setSelected} />
           <div className="map-note">
-            <LocateFixed />
-            <span>{isDemo ? "Fictional demo pins · London map area" : "No live place data"}</span>
+            <MapPin />
+            <span>
+              {coverage.placeCount} imported places · {coverage.publishedReviewCount} published
+              reviews
+            </span>
           </div>
           {active && (
             <div className="map-selection">
@@ -220,7 +300,10 @@ export function Explore() {
                   <ChevronDown />
                 </Button>
               </div>
-              <p>{active.category} · Fictional demo</p>
+              <p>
+                {active.categoryLabel}
+                {active.address ? ` · ${active.address}` : ""}
+              </p>
               <Button variant="outline" asChild>
                 <Link to="/places/$slug" params={{ slug: active.slug }}>
                   View place & reviews
@@ -232,10 +315,14 @@ export function Explore() {
         </section>
       </main>
       <WriteReview
-        key={`${writing}-${active?.id ?? "none"}`}
+        key={`${writing}-${writePlace?.id ?? "none"}`}
         open={writing}
         onOpenChange={setWriting}
-        place={active}
+        place={writePlace}
+        places={places}
+        onSubmitted={async () => {
+          await router.invalidate();
+        }}
       />
     </>
   );

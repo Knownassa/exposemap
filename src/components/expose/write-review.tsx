@@ -1,111 +1,310 @@
-import { useState } from "react";
-import { LockKeyhole, MapPin, ArrowRight, Star } from "lucide-react";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { useMemo, useState } from "react";
+import { ArrowRight, LockKeyhole, MapPin, Search, Star } from "lucide-react";
+
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { MapView } from "./map-view";
-import { categories, places } from "@/data/demo";
-import type { Place } from "@/domain/types";
+import { useAuth } from "./auth-context";
+import { CATEGORY_OPTIONS, categoryLabel } from "@/domain/categories";
+import type { CategoryId, Place, Review } from "@/domain/types";
+import { createReviewFn, submitMissingPlaceFn, updateReviewFn } from "@/api/reviews";
+
+type Step = "place" | "missing" | "review" | "done";
+
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   place: Place | null;
+  places: Place[];
+  editingReview?: Review | null;
+  onSubmitted?: () => void | Promise<void>;
 }
-export function WriteReview({ open, onOpenChange, place }: Props) {
-  const [step, setStep] = useState<"place" | "signin" | "preview">("place");
+
+const RELATIONSHIPS = [
+  "Visitor",
+  "Customer",
+  "Employee",
+  "Student",
+  "Patient",
+  "Volunteer",
+  "Resident",
+  "Other",
+] as const;
+
+type Relationship = (typeof RELATIONSHIPS)[number];
+
+export function WriteReview({
+  open,
+  onOpenChange,
+  place,
+  places,
+  editingReview,
+  onSubmitted,
+}: Props) {
+  const { viewer, openAuth } = useAuth();
+  const [step, setStep] = useState<Step>(editingReview ? "review" : "place");
   const [selected, setSelected] = useState<Place | null>(place);
+  const [placeQuery, setPlaceQuery] = useState("");
   const [missing, setMissing] = useState(false);
   const [pin, setPin] = useState<[number, number] | null>(null);
-  const [name, setName] = useState("");
-  const [rating, setRating] = useState(0);
-  const [notice, setNotice] = useState("");
+  const [missingName, setMissingName] = useState("");
+  const [missingCategory, setMissingCategory] = useState<CategoryId>("other");
+  const [missingAddress, setMissingAddress] = useState("");
+  const [missingWebsite, setMissingWebsite] = useState("");
+  const [missingNote, setMissingNote] = useState("");
+  const [rating, setRating] = useState(editingReview?.rating ?? 0);
+  const [title, setTitle] = useState(editingReview?.title ?? "");
+  const [body, setBody] = useState(editingReview?.body ?? "");
+  const [experienceDate, setExperienceDate] = useState(
+    editingReview?.experienceDate ?? new Date().toISOString().slice(0, 10),
+  );
+  const [relationship, setRelationship] = useState<Relationship | "">(
+    (editingReview?.relationship as Relationship | undefined) ?? "",
+  );
+  const [firsthand, setFirsthand] = useState(false);
+  const [policy, setPolicy] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [resultMessage, setResultMessage] = useState("");
+  const [duplicateNames, setDuplicateNames] = useState<Array<{ name: string; slug: string }>>([]);
+
   const confirmed = selected ?? place;
+  const filteredPlaces = useMemo(() => {
+    const query = placeQuery.trim().toLowerCase();
+    if (!query) return places.slice(0, 40);
+    return places
+      .filter((candidate) =>
+        `${candidate.name} ${candidate.categoryLabel} ${candidate.address ?? ""} ${candidate.locality ?? ""}`
+          .toLowerCase()
+          .includes(query),
+      )
+      .slice(0, 40);
+  }, [places, placeQuery]);
+
+  function close() {
+    onOpenChange(false);
+  }
+
+  async function submitMissing(event: React.FormEvent) {
+    event.preventDefault();
+    setError("");
+    if (!viewer) {
+      openAuth("sign-in");
+      return;
+    }
+    if (!pin) {
+      setError("Place a pin on the map or enter coordinates.");
+      return;
+    }
+    setPending(true);
+    try {
+      const result = await submitMissingPlaceFn({
+        data: {
+          name: missingName,
+          categoryId: missingCategory,
+          longitude: pin[0],
+          latitude: pin[1],
+          ...(missingAddress.trim() ? { address: missingAddress.trim() } : {}),
+          ...(missingWebsite.trim() ? { website: missingWebsite.trim() } : {}),
+          ...(missingNote.trim() ? { note: missingNote.trim() } : {}),
+        },
+      });
+      if (!result.ok) {
+        setError(result.message);
+        return;
+      }
+      setDuplicateNames(result.data.duplicates.map(({ name, slug }) => ({ name, slug })));
+      setResultMessage("Place request submitted for independent review. It is not published yet.");
+      setStep("done");
+    } catch {
+      setError("Could not submit the place request. Try again.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function submitReview(event: React.FormEvent) {
+    event.preventDefault();
+    setError("");
+    if (!viewer) {
+      openAuth("sign-in");
+      return;
+    }
+    if (!confirmed) {
+      setError("Select a confirmed place first.");
+      return;
+    }
+    if (!rating) {
+      setError("Choose a star rating.");
+      return;
+    }
+    if (!relationship) {
+      setError("Choose your relationship to the place.");
+      return;
+    }
+    if (!firsthand || !policy) {
+      setError("Confirm firsthand experience and the community policy.");
+      return;
+    }
+    setPending(true);
+    try {
+      const payload = {
+        rating,
+        title,
+        body,
+        experienceDate,
+        relationship,
+        confirmedFirsthand: true as const,
+        acceptedPolicy: true as const,
+      };
+      const result = editingReview
+        ? await updateReviewFn({ data: { reviewId: editingReview.id, ...payload } })
+        : await createReviewFn({ data: { placeId: confirmed.id, ...payload } });
+      if (!result.ok) {
+        setError(result.message);
+        return;
+      }
+      const status = result.data.status;
+      setResultMessage(
+        status === "published"
+          ? "Your review is published anonymously under post-moderation. It can be reported and reviewed by moderators."
+          : "Your review is held for moderation because it may contain contact details, links or a high-risk allegation. It is not public yet.",
+      );
+      setStep("done");
+      await onSubmitted?.();
+    } catch {
+      setError("Could not publish the review. Try again.");
+    } finally {
+      setPending(false);
+    }
+  }
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto bg-card sm:max-w-xl w-[calc(100%-32px)] rounded-lg">
         <DialogTitle>
           {step === "place"
-            ? "Start with a place"
-            : step === "signin"
-              ? "Your review. Your privacy."
-              : "Anonymous review preview"}
+            ? "Start with a confirmed place"
+            : step === "missing"
+              ? "Request a missing place"
+              : step === "review"
+                ? editingReview
+                  ? "Edit your review"
+                  : "Write an anonymous review"
+                : "Submitted"}
         </DialogTitle>
         <DialogDescription>
-          {step === "place"
-            ? "Confirm a geographic place before writing a review."
-            : "Backend not connected. Nothing here is submitted or saved."}
+          {step === "done"
+            ? "Thank you. Your submission is recorded privately and handled according to the community policy."
+            : "Reviews must describe firsthand experience at a confirmed geographic place. Public authors stay anonymous."}
         </DialogDescription>
-        <div className="flow-steps">
+
+        <div className="flow-steps" aria-label="Review steps">
           <span className={step === "place" ? "current" : ""}>1. Place</span>
-          <span className={step === "signin" ? "current" : ""}>2. Private sign-in</span>
-          <span className={step === "preview" ? "current" : ""}>3. Review</span>
+          <span className={step === "review" ? "current" : ""}>2. Review</span>
+          <span className={step === "done" ? "current" : ""}>3. Recorded</span>
         </div>
+
         {step === "place" && (
-          <form
-            className="flow-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setStep("signin");
-            }}
-          >
+          <div className="flow-form">
             {!missing ? (
               <>
                 <label className="form-field">
-                  Select a place
-                  <select
-                    value={confirmed?.id ?? ""}
-                    onChange={(e) =>
-                      setSelected(places.find((p) => p.id === e.target.value) ?? null)
-                    }
-                    required
-                  >
-                    <option value="">Choose a place</option>
-                    {places.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} · Fictional demo
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <div className="flow-map">
-                  <MapView
-                    places={places}
-                    selectedId={confirmed?.id ?? null}
-                    onSelect={setSelected}
+                  <span>
+                    <Search aria-hidden="true" className="inline-icon" /> Find the place
+                  </span>
+                  <input
+                    value={placeQuery}
+                    onChange={(event) => setPlaceQuery(event.target.value)}
+                    placeholder="Search the imported directory"
                   />
+                </label>
+                <div className="place-picker" role="list" aria-label="Matching places">
+                  {filteredPlaces.length ? (
+                    filteredPlaces.map((candidate) => (
+                      <button
+                        type="button"
+                        key={candidate.id}
+                        role="listitem"
+                        className={`place-picker-item ${confirmed?.id === candidate.id ? "selected" : ""}`}
+                        aria-pressed={confirmed?.id === candidate.id}
+                        onClick={() => setSelected(candidate)}
+                      >
+                        <strong>{candidate.name}</strong>
+                        <span>
+                          {candidate.categoryLabel}
+                          {candidate.address ? ` · ${candidate.address}` : ""}
+                        </span>
+                      </button>
+                    ))
+                  ) : (
+                    <p className="form-help">No imported place matches that search.</p>
+                  )}
                 </div>
                 {confirmed && (
-                  <div className="flow-place">
-                    <MapPin className="text-primary" />
-                    <div>
-                      <strong>{confirmed.name}</strong>
-                      <p>
-                        {confirmed.latitude.toFixed(5)}, {confirmed.longitude.toFixed(5)} ·
-                        Fictional, unverified
-                      </p>
+                  <>
+                    <div className="flow-map">
+                      <MapView
+                        places={[confirmed]}
+                        selectedId={confirmed.id}
+                        onSelect={setSelected}
+                      />
                     </div>
-                  </div>
+                    <div className="flow-place">
+                      <MapPin className="text-primary" />
+                      <div>
+                        <strong>{confirmed.name}</strong>
+                        <p>
+                          {confirmed.categoryLabel}
+                          {confirmed.address ? ` · ${confirmed.address}` : ""}
+                        </p>
+                      </div>
+                    </div>
+                  </>
                 )}
                 <Button type="button" variant="link" onClick={() => setMissing(true)}>
-                  Place missing? Request a place
+                  Place missing? Request it with a map pin
                 </Button>
+                {error && (
+                  <p role="alert" className="notice notice-error">
+                    {error}
+                  </p>
+                )}
+                <div className="flow-actions">
+                  <Button variant="outline" type="button" onClick={close}>
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={!confirmed}
+                    onClick={() => {
+                      setStep("review");
+                      setError("");
+                    }}
+                  >
+                    Continue <ArrowRight />
+                  </Button>
+                </div>
               </>
             ) : (
-              <>
-                <div className="notice">
-                  Place requests are previews only. Position a pin on the map; no request will be
-                  sent.
-                </div>
+              <form className="flow-form" onSubmit={submitMissing}>
+                <p className="notice">
+                  Place requests are reviewed before publication. Unknown or duplicate places are
+                  rejected or merged.
+                </p>
                 <div className="flow-map">
                   <MapView
                     places={[]}
                     selectedId={null}
-                    onSelect={setSelected}
+                    onSelect={() => {}}
                     onPin={(lng, lat) => setPin([lng, lat])}
                     requestPin={pin}
                   />
                 </div>
                 <div className="form-help" role="status">
-                  {pin ? `Pin: ${pin[1].toFixed(5)}, ${pin[0].toFixed(5)}` : "No pin selected"}
+                  {pin
+                    ? `Pinned at ${pin[1].toFixed(5)}, ${pin[0].toFixed(5)}`
+                    : "Click the map to place a pin."}
                 </div>
                 <div className="form-grid">
                   <label className="form-field">
@@ -117,7 +316,7 @@ export function WriteReview({ open, onOpenChange, place }: Props) {
                       step="any"
                       required
                       value={pin?.[1] ?? ""}
-                      onChange={(e) => setPin([pin?.[0] ?? 0, Number(e.target.value)])}
+                      onChange={(event) => setPin([pin?.[0] ?? 0, Number(event.target.value)])}
                     />
                   </label>
                   <label className="form-field">
@@ -129,7 +328,7 @@ export function WriteReview({ open, onOpenChange, place }: Props) {
                       step="any"
                       required
                       value={pin?.[0] ?? ""}
-                      onChange={(e) => setPin([Number(e.target.value), pin?.[1] ?? 0])}
+                      onChange={(event) => setPin([Number(event.target.value), pin?.[1] ?? 0])}
                     />
                   </label>
                 </div>
@@ -137,91 +336,114 @@ export function WriteReview({ open, onOpenChange, place }: Props) {
                   Place name
                   <input
                     required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    maxLength={160}
+                    value={missingName}
+                    onChange={(event) => setMissingName(event.target.value)}
+                    maxLength={200}
                   />
                 </label>
                 <label className="form-field">
                   Category
-                  <select required>
-                    {categories.map((c) => (
-                      <option key={c}>{c}</option>
+                  <select
+                    value={missingCategory}
+                    onChange={(event) => setMissingCategory(event.target.value as CategoryId)}
+                  >
+                    {CATEGORY_OPTIONS.map((category) => (
+                      <option key={category.id} value={category.id}>
+                        {category.label}
+                      </option>
                     ))}
                   </select>
                 </label>
                 <label className="form-field">
-                  Independently known website (optional)
-                  <input type="url" placeholder="https://" />
+                  Address (optional)
+                  <input
+                    value={missingAddress}
+                    onChange={(event) => setMissingAddress(event.target.value)}
+                    maxLength={300}
+                  />
                 </label>
-                <Button variant="link" type="button" onClick={() => setMissing(false)}>
-                  Back to existing places
-                </Button>
-              </>
+                <label className="form-field">
+                  Independently known website (optional)
+                  <input
+                    type="url"
+                    placeholder="https://"
+                    value={missingWebsite}
+                    onChange={(event) => setMissingWebsite(event.target.value)}
+                    maxLength={500}
+                  />
+                </label>
+                <label className="form-field">
+                  Note for reviewers (optional)
+                  <textarea
+                    value={missingNote}
+                    onChange={(event) => setMissingNote(event.target.value)}
+                    maxLength={2000}
+                  />
+                </label>
+                {!viewer && (
+                  <p className="notice">
+                    <LockKeyhole size={15} /> Sign in is required to submit a place request.
+                  </p>
+                )}
+                {error && (
+                  <p role="alert" className="notice notice-error">
+                    {error}
+                  </p>
+                )}
+                <div className="flow-actions">
+                  <Button variant="link" type="button" onClick={() => setMissing(false)}>
+                    Back to existing places
+                  </Button>
+                  <Button type="submit" disabled={pending || !pin || !missingName.trim()}>
+                    {pending ? "Submitting…" : "Submit request"}
+                  </Button>
+                </div>
+              </form>
             )}
-            <div className="flow-actions">
-              <Button variant="outline" type="button" onClick={() => onOpenChange(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={missing ? !pin || !name.trim() : !confirmed}>
-                Confirm {missing ? "request preview" : "place"}
-                <ArrowRight />
-              </Button>
-            </div>
-          </form>
-        )}
-        {step === "signin" && (
-          <div className="flow-form">
-            <LockKeyhole size={32} className="text-primary" />
-            <h3 className="text-lg font-semibold">Private sign-in is required to publish</h3>
-            <p className="text-muted-foreground leading-relaxed">
-              Your public review will be anonymous. Private authentication is not connected in this
-              prototype.
-            </p>
-            <div className="flow-place">
-              <MapPin className="text-primary" />
-              <div>
-                <strong>{missing ? name : confirmed?.name}</strong>
-                <p>
-                  {missing ? "Unverified place request preview" : "Fictional demonstration place"}
-                </p>
-              </div>
-            </div>
-            <Button disabled>Sign-in not connected</Button>
-            <Button variant="outline" onClick={() => setStep("preview")}>
-              Preview the anonymous review form
-              <ArrowRight />
-            </Button>
-            <Button variant="link" onClick={() => setStep("place")}>
-              Change place
-            </Button>
           </div>
         )}
-        {step === "preview" && (
-          <form
-            className="flow-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setNotice("Preview checked. Your review has not been submitted or saved.");
-            }}
-          >
-            <div className="notice">
-              Form preview only · Non-persistent · Private sign-in required for future publication
-            </div>
+
+        {step === "review" && (
+          <form className="flow-form" onSubmit={submitReview}>
+            {confirmed ? (
+              <div className="flow-place">
+                <MapPin className="text-primary" />
+                <div>
+                  <strong>{confirmed.name}</strong>
+                  <p>
+                    {confirmed.categoryLabel}
+                    {confirmed.address ? ` · ${confirmed.address}` : ""}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <p className="notice notice-error">No place selected. Go back and confirm a place.</p>
+            )}
+            {!viewer && (
+              <div className="notice">
+                <LockKeyhole size={15} /> Your draft stays on this screen. Sign in to publish; your
+                public author name will still be Anonymous.
+                <div className="mt-3">
+                  <Button type="button" size="sm" onClick={() => openAuth("sign-in")}>
+                    Sign in or create account
+                  </Button>
+                </div>
+              </div>
+            )}
             <fieldset>
               <legend className="font-semibold text-sm mb-2">Your place rating</legend>
               <div className="flex gap-2">
-                {[1, 2, 3, 4, 5].map((n) => (
+                {[1, 2, 3, 4, 5].map((value) => (
                   <Button
-                    key={n}
+                    key={value}
                     type="button"
-                    variant={rating === n ? "secondary" : "outline"}
+                    variant={rating === value ? "secondary" : "outline"}
                     size="icon"
-                    aria-label={`${n} star${n > 1 ? "s" : ""}`}
-                    aria-pressed={rating === n}
-                    onClick={() => setRating(n)}
+                    aria-label={`${value} star${value > 1 ? "s" : ""}`}
+                    aria-pressed={rating === value}
+                    onClick={() => setRating(value)}
                   >
-                    <Star className={n <= rating ? "fill-primary text-primary" : ""} />
+                    <Star className={value <= rating ? "fill-primary text-primary" : ""} />
                   </Button>
                 ))}
               </div>
@@ -230,7 +452,10 @@ export function WriteReview({ open, onOpenChange, place }: Props) {
               Review title
               <input
                 required
+                minLength={3}
                 maxLength={160}
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
                 placeholder="What stands out about your experience?"
               />
             </label>
@@ -240,48 +465,116 @@ export function WriteReview({ open, onOpenChange, place }: Props) {
                 required
                 minLength={20}
                 maxLength={5000}
-                placeholder="Describe what you personally experienced."
+                value={body}
+                onChange={(event) => setBody(event.target.value)}
+                placeholder="Describe what you personally experienced. Do not include personal contact details or allegations about named individuals."
               />
             </label>
             <div className="form-grid">
               <label className="form-field">
                 Date of experience
-                <input type="date" required />
+                <input
+                  type="date"
+                  required
+                  max={new Date().toISOString().slice(0, 10)}
+                  value={experienceDate}
+                  onChange={(event) => setExperienceDate(event.target.value)}
+                />
               </label>
               <label className="form-field">
                 Your relationship
-                <select required>
+                <select
+                  required
+                  value={relationship}
+                  onChange={(event) => setRelationship(event.target.value as Relationship | "")}
+                >
                   <option value="">Select relationship</option>
-                  <option>Visitor</option>
-                  <option>Customer</option>
-                  <option>Employee</option>
-                  <option>Student</option>
-                  <option>Patient</option>
-                  <option>Volunteer</option>
-                  <option>Other</option>
+                  {RELATIONSHIPS.map((item) => (
+                    <option key={item}>{item}</option>
+                  ))}
                 </select>
               </label>
             </div>
+            <label className="checkbox-field">
+              <input
+                type="checkbox"
+                checked={firsthand}
+                onChange={(event) => setFirsthand(event.target.checked)}
+                required
+              />
+              I confirm this review describes my own firsthand experience.
+            </label>
+            <label className="checkbox-field">
+              <input
+                type="checkbox"
+                checked={policy}
+                onChange={(event) => setPolicy(event.target.checked)}
+                required
+              />
+              I accept the community policy: no harassment, personal information, impersonation or
+              fabricated experiences.
+            </label>
             <p className="form-help">
-              Public author: Anonymous · No personal identity is displayed.
+              Public author: Anonymous. Moderators and administrators never reveal reviewer identity
+              to the reviewed organization.
             </p>
-            {notice && (
-              <p role="status" className="notice">
-                {notice}
+            {error && (
+              <p role="alert" className="notice notice-error">
+                {error}
               </p>
             )}
             <div className="flow-actions">
-              <Button variant="outline" type="button" onClick={() => setStep("signin")}>
-                Back
+              <Button
+                variant="outline"
+                type="button"
+                onClick={() => {
+                  if (editingReview) close();
+                  else setStep("place");
+                }}
+              >
+                {editingReview ? "Cancel" : "Back"}
               </Button>
-              <Button type="submit" disabled={!rating}>
-                Check preview
+              <Button type="submit" disabled={pending || !rating}>
+                {pending
+                  ? "Saving…"
+                  : editingReview
+                    ? "Save changes"
+                    : viewer
+                      ? "Publish anonymously"
+                      : "Sign in to publish"}
               </Button>
             </div>
-            <Button disabled>Publishing unavailable — backend not connected</Button>
           </form>
+        )}
+
+        {step === "done" && (
+          <div className="flow-form">
+            <p role="status" className="notice">
+              {resultMessage}
+            </p>
+            {duplicateNames.length > 0 && (
+              <div className="notice notice-warn">
+                <strong>Possible existing places</strong>
+                <ul>
+                  {duplicateNames.map((duplicate) => (
+                    <li key={duplicate.slug}>
+                      <a href={`/places/${duplicate.slug}`}>{duplicate.name}</a>
+                    </li>
+                  ))}
+                </ul>
+                <p>Moderators will merge duplicates before publishing the new place.</p>
+              </div>
+            )}
+            <Button type="button" onClick={close}>
+              Close
+            </Button>
+          </div>
         )}
       </DialogContent>
     </Dialog>
   );
+}
+
+export function reviewPlaceLabel(place: Pick<Place, "category" | "name">): string {
+  return `${place.name} · ${categoryLabel(place.category)}`;
 }

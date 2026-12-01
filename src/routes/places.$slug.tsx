@@ -1,18 +1,37 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, notFound } from "@tanstack/react-router";
+
 import { PlaceDetail } from "@/components/expose/place-detail";
-import { prototypeHead } from "@/domain/metadata";
-import { places } from "@/data/demo";
+import { buildPageHead, buildPlaceHead } from "@/domain/metadata";
+import { publicBaseUrl } from "@/lib/base-url";
+import { getPlacePageFn } from "@/api/places";
+
 export const Route = createFileRoute("/places/$slug")({
-  head: ({ params }) => {
-    const place = places.find((p) => p.slug === params.slug);
-    return prototypeHead(
-      `${place?.name ?? "Place unavailable"} — Prototype | ExposeMap`,
-      "Place information and independent fictional reviews. Unverified, development-only ExposeMap prototype.",
-    );
+  loader: async ({ params }) => {
+    const data = await getPlacePageFn({ data: { slug: params.slug } });
+    if (!data) throw notFound();
+    return data;
   },
-  component: PlacePage,
+  head: ({ loaderData, params }) => {
+    if (!loaderData) {
+      return buildPageHead({
+        title: "Place unavailable | ExposeMap",
+        description: "This place record could not be found.",
+        path: `/places/${params.slug}`,
+        baseUrl: publicBaseUrl(),
+        robots: "noindex, follow",
+      });
+    }
+    return buildPlaceHead({
+      place: loaderData.place,
+      reviews: loaderData.reviews,
+      featured: loaderData.featuredReview,
+      baseUrl: publicBaseUrl(),
+    });
+  },
+  component: PlaceRoute,
 });
-function PlacePage() {
-  const { slug } = Route.useParams();
-  return <PlaceDetail slug={slug} />;
+
+function PlaceRoute() {
+  const data = Route.useLoaderData();
+  return <PlaceDetail data={data} />;
 }

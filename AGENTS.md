@@ -31,11 +31,14 @@ use the editor.
 
 ## ExposeMap architecture and anti-slop boundaries
 - Preserve TanStack Start routing, React, TypeScript and SSR-safe module boundaries; this keeps the frontend portable to later public SSR work.
-- Keep Place, Organization, Review, Vote, GeoProvider and repository interfaces in the domain layer, independent of presentation; future spatial repositories can replace the fixture without changing models.
-- Keep fictional records isolated in a development-only fixture and never seed or persist them; demonstration content cannot become real-world claims.
+- Keep Place, Organization, Review, Vote, GeoProvider and repository interfaces in the domain layer, independent of presentation; real repositories may replace each other without changing models.
+- Serve genuine sourced records only. The OpenStreetMap seed is real, attributed and reproducible; never reintroduce fictional places or reviews, and never seed demonstration content into production paths.
 - Load MapLibre dynamically after hydration with its explicit Vite worker URL, and preserve basemap attribution; server evaluation must not touch browser APIs.
-- Share map/list selection within the exploration screen, and keep votes/form drafts in component memory only; this foundation must not imply durable submissions.
+- Share map/list selection within the exploration screen. Votes, reviews, reports and requests persist through authenticated server functions; drafts stay in component memory until submitted.
+- Keep server functions in `src/api/` and server-only code in `src/backend/`; top-level backend imports from routes or components break TanStack client import protection.
 - Use existing accessible buttons/dialogs, semantic global tokens, keyboard focus and mobile map/list controls; avoid one-off styling and inaccessible bespoke primitives.
 - Do not add dashboards, marketing sections, hero imagery, gradients, glass, decorative blobs, fake counters or pill overload; this is a compact cartographic consumer experience.
-- Keep all prototype content noindex; public indexing requires genuine records and production SSR validation.
-- Do not implement backend, authentication, AI, paid services or third-party skill execution in this foundation; later integrations need explicit scope.
+- Apply the documented indexing rules: zero published reviews is `noindex, follow`; indexed place pages require genuine published reviews; `/moderation` stays `noindex, nofollow`. Production indexing still requires production SSR validation.
+- The local MVP implements PostgreSQL/PostGIS persistence, first-party authentication, reviews, voting and moderation. Do not add AI, paid services or third-party skill execution without explicit scope; later integrations need their own review.
+- ExposeMap-owned migrations live in `db/migrations/`. Do not edit `supabase/migrations/` or `drizzle/`.
+

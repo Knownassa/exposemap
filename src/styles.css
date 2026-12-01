@@ -147,21 +147,6 @@
   color: var(--primary);
   text-decoration: none;
 }
-.prototype-strip {
-  min-height: 34px;
-  padding: 8px 32px;
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  background: var(--background);
-  border-bottom: 1px solid var(--border);
-  font-size: 12px;
-  color: var(--muted-foreground);
-}
-.prototype-strip strong {
-  color: var(--foreground);
-  font-weight: 600;
-}
 .explore-filters {
   min-height: 70px;
   padding: 12px 32px;
@@ -670,9 +655,6 @@ button {
   .header-actions .explore-link {
     display: none;
   }
-  .prototype-strip {
-    padding: 8px 20px;
-  }
   .explore-filters {
     padding: 12px 20px;
   }
@@ -695,11 +677,6 @@ button {
   }
   .header-actions {
     gap: 8px;
-  }
-  .prototype-strip {
-    padding: 8px 16px;
-    font-size: 11px;
-    align-items: flex-start;
   }
   .explore-filters {
     padding: 10px 16px;
