@@ -10,9 +10,13 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AboutRouteImport } from './routes/about'
 import { Route as DataDotosmDotjsonRouteImport } from './routes/data[.]osm[.]json'
 import { Route as ExploreRouteImport } from './routes/explore'
+import { Route as GuidelinesRouteImport } from './routes/guidelines'
 import { Route as ModerationRouteImport } from './routes/moderation'
+import { Route as PrivacyRouteImport } from './routes/privacy'
+import { Route as RankingRouteImport } from './routes/ranking'
 import { Route as RobotsDottxtRouteImport } from './routes/robots[.]txt'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as PlacesSlugRouteImport } from './routes/places.$slug'
@@ -20,6 +24,11 @@ import { Route as PlacesSlugRouteImport } from './routes/places.$slug'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AboutRoute = AboutRouteImport.update({
+  id: '/about',
+  path: '/about',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DataDotosmDotjsonRoute = DataDotosmDotjsonRouteImport.update({
@@ -32,9 +41,24 @@ const ExploreRoute = ExploreRouteImport.update({
   path: '/explore',
   getParentRoute: () => rootRouteImport,
 } as any)
+const GuidelinesRoute = GuidelinesRouteImport.update({
+  id: '/guidelines',
+  path: '/guidelines',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ModerationRoute = ModerationRouteImport.update({
   id: '/moderation',
   path: '/moderation',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PrivacyRoute = PrivacyRouteImport.update({
+  id: '/privacy',
+  path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RankingRoute = RankingRouteImport.update({
+  id: '/ranking',
+  path: '/ranking',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RobotsDottxtRoute = RobotsDottxtRouteImport.update({
@@ -55,18 +79,26 @@ const PlacesSlugRoute = PlacesSlugRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/about': typeof AboutRoute
   '/data.osm.json': typeof DataDotosmDotjsonRoute
   '/explore': typeof ExploreRoute
+  '/guidelines': typeof GuidelinesRoute
   '/moderation': typeof ModerationRoute
+  '/privacy': typeof PrivacyRoute
+  '/ranking': typeof RankingRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/places/$slug': typeof PlacesSlugRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/about': typeof AboutRoute
   '/data.osm.json': typeof DataDotosmDotjsonRoute
   '/explore': typeof ExploreRoute
+  '/guidelines': typeof GuidelinesRoute
   '/moderation': typeof ModerationRoute
+  '/privacy': typeof PrivacyRoute
+  '/ranking': typeof RankingRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/places/$slug': typeof PlacesSlugRoute
@@ -74,9 +106,13 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/about': typeof AboutRoute
   '/data.osm.json': typeof DataDotosmDotjsonRoute
   '/explore': typeof ExploreRoute
+  '/guidelines': typeof GuidelinesRoute
   '/moderation': typeof ModerationRoute
+  '/privacy': typeof PrivacyRoute
+  '/ranking': typeof RankingRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/places/$slug': typeof PlacesSlugRoute
@@ -85,27 +121,39 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/about'
     | '/data.osm.json'
     | '/explore'
+    | '/guidelines'
     | '/moderation'
+    | '/privacy'
+    | '/ranking'
     | '/robots.txt'
     | '/sitemap.xml'
     | '/places/$slug'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/about'
     | '/data.osm.json'
     | '/explore'
+    | '/guidelines'
     | '/moderation'
+    | '/privacy'
+    | '/ranking'
     | '/robots.txt'
     | '/sitemap.xml'
     | '/places/$slug'
   id:
     | '__root__'
     | '/'
+    | '/about'
     | '/data.osm.json'
     | '/explore'
+    | '/guidelines'
     | '/moderation'
+    | '/privacy'
+    | '/ranking'
     | '/robots.txt'
     | '/sitemap.xml'
     | '/places/$slug'
@@ -113,9 +161,13 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AboutRoute: typeof AboutRoute
   DataDotosmDotjsonRoute: typeof DataDotosmDotjsonRoute
   ExploreRoute: typeof ExploreRoute
+  GuidelinesRoute: typeof GuidelinesRoute
   ModerationRoute: typeof ModerationRoute
+  PrivacyRoute: typeof PrivacyRoute
+  RankingRoute: typeof RankingRoute
   RobotsDottxtRoute: typeof RobotsDottxtRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   PlacesSlugRoute: typeof PlacesSlugRoute
@@ -128,6 +180,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/about': {
+      id: '/about'
+      path: '/about'
+      fullPath: '/about'
+      preLoaderRoute: typeof AboutRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/data.osm.json': {
@@ -144,11 +203,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ExploreRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/guidelines': {
+      id: '/guidelines'
+      path: '/guidelines'
+      fullPath: '/guidelines'
+      preLoaderRoute: typeof GuidelinesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/moderation': {
       id: '/moderation'
       path: '/moderation'
       fullPath: '/moderation'
       preLoaderRoute: typeof ModerationRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/privacy': {
+      id: '/privacy'
+      path: '/privacy'
+      fullPath: '/privacy'
+      preLoaderRoute: typeof PrivacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/ranking': {
+      id: '/ranking'
+      path: '/ranking'
+      fullPath: '/ranking'
+      preLoaderRoute: typeof RankingRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/robots.txt': {
@@ -177,9 +257,13 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AboutRoute: AboutRoute,
   DataDotosmDotjsonRoute: DataDotosmDotjsonRoute,
   ExploreRoute: ExploreRoute,
+  GuidelinesRoute: GuidelinesRoute,
   ModerationRoute: ModerationRoute,
+  PrivacyRoute: PrivacyRoute,
+  RankingRoute: RankingRoute,
   RobotsDottxtRoute: RobotsDottxtRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
   PlacesSlugRoute: PlacesSlugRoute,

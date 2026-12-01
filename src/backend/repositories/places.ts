@@ -33,6 +33,7 @@ interface PlaceRow {
   source_attribution: string | null;
   published_review_count: number | string;
   average_rating: number | string | null;
+  negative_review_count: number | string | null;
 }
 
 const PLACE_SELECT = `
@@ -46,7 +47,9 @@ const PLACE_SELECT = `
          (select count(*) from reviews r
            where r.place_id = p.id and r.status = 'published') as published_review_count,
          (select avg(r.rating) from reviews r
-           where r.place_id = p.id and r.status = 'published') as average_rating
+           where r.place_id = p.id and r.status = 'published') as average_rating,
+         (select count(*) from reviews r
+           where r.place_id = p.id and r.status = 'published' and r.rating <= 2) as negative_review_count
     from places p
     join categories c on c.id = p.category_id
     left join organizations o on o.id = p.organization_id
@@ -81,6 +84,7 @@ function mapPlace(row: PlaceRow): Place {
     },
     reviewCount: Number(row.published_review_count),
     averageRating: row.average_rating === null ? null : Number(row.average_rating),
+    negativeReviewCount: Number(row.negative_review_count ?? 0),
   };
 }
 
@@ -116,11 +120,22 @@ export async function searchPlaces(input: PlaceSearchInput): Promise<Place[]> {
     conditions.push(`p.category_id = $${values.length}`);
   }
   if (input.bounds) {
-    values.push(input.bounds.west, input.bounds.south, input.bounds.east, input.bounds.north);
-    const west = values.length - 3;
-    conditions.push(
-      `ST_Intersects(p.location, ST_MakeEnvelope($${west}, $${west + 1}, $${west + 2}, $${west + 3}, 4326)::geography)`,
-    );
+    const { west, south, east, north } = input.bounds;
+    if (west <= east) {
+      values.push(west, south, east, north);
+      const i = values.length - 3;
+      conditions.push(
+        `ST_Intersects(p.location, ST_MakeEnvelope($${i}, $${i + 1}, $${i + 2}, $${i + 3}, 4326)::geography)`,
+      );
+    } else {
+      values.push(west, south, 180, north);
+      const a = values.length - 3;
+      values.push(-180, south, east, north);
+      const b = values.length - 3;
+      conditions.push(
+        `(ST_Intersects(p.location, ST_MakeEnvelope($${a}, $${a + 1}, $${a + 2}, $${a + 3}, 4326)::geography) or ST_Intersects(p.location, ST_MakeEnvelope($${b}, $${b + 1}, $${b + 2}, $${b + 3}, 4326)::geography))`,
+      );
+    }
   }
   const limit = Math.min(Math.max(input.limit ?? 250, 1), 500);
   values.push(limit);

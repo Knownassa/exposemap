@@ -10,7 +10,9 @@ import type { CategoryId, Place } from "@/domain/types";
 import { Button } from "@/components/ui/button";
 import { MapPin, RotateCcw } from "lucide-react";
 import { markerMarkup } from "./marker-icon";
-import { classifyRating, REPUTATION_TOKENS } from "@/domain/reputation";
+import { classifyPlaceReputation, REPUTATION_TOKENS } from "@/domain/reputation";
+import { useGeolocation } from "@/hooks/use-geolocation";
+import type { MapBounds } from "@/domain/types";
 
 interface Props {
   places: Place[];
@@ -19,13 +21,14 @@ interface Props {
   onPin?: (lng: number, lat: number) => void;
   requestPin?: [number, number] | null;
   reputationMode?: boolean;
+  onViewportChange?: (bounds: MapBounds, zoom: number) => void;
 }
 
 const SOURCE_ID = "exposemap-places";
 const CLUSTER_LAYER = "exposemap-clusters";
 const CLUSTER_COUNT_LAYER = "exposemap-cluster-count";
 const POINT_LAYER = "exposemap-points";
-const DEFAULT_CENTER: [number, number] = [-0.1279, 51.5185];
+const DEFAULT_CENTER: [number, number] = [0, 20];
 const MAP_STYLE = "https://tiles.openfreemap.org/styles/dark";
 
 interface StyleLayerDoc {
@@ -45,62 +48,67 @@ interface StyleDoc {
  * water/parks and legible labels so the map remains useful under the overlay
  * chrome. Colours are adjusted selectively instead of overlaying filters.
  */
+let nightAtlasStylePromise: Promise<string | StyleSpecification> | null = null;
 async function loadNightAtlasStyle(): Promise<string | StyleSpecification> {
-  try {
-    const response = await fetch(MAP_STYLE);
-    if (!response.ok) return MAP_STYLE;
-    const doc = (await response.json()) as StyleDoc;
-    for (const layer of doc.layers ?? []) {
-      const id = String(layer.id ?? "").toLowerCase();
-      const type = String(layer.type ?? "");
-      if (type === "background") {
-        layer.paint = { ...layer.paint, "background-color": "#14161a" };
-        continue;
-      }
-      if (type === "water") {
-        layer.paint = { ...layer.paint, "fill-color": "#182430" };
-        continue;
-      }
-      if (type === "fill") {
-        if (/water|ocean|sea|lake|river/.test(id)) {
+  if (nightAtlasStylePromise) return nightAtlasStylePromise;
+  nightAtlasStylePromise = (async () => {
+    try {
+      const response = await fetch(MAP_STYLE);
+      if (!response.ok) return MAP_STYLE;
+      const doc = (await response.json()) as StyleDoc;
+      for (const layer of doc.layers ?? []) {
+        const id = String(layer.id ?? "").toLowerCase();
+        const type = String(layer.type ?? "");
+        if (type === "background") {
+          layer.paint = { ...layer.paint, "background-color": "#14161a" };
+          continue;
+        }
+        if (type === "water") {
           layer.paint = { ...layer.paint, "fill-color": "#182430" };
-        } else if (/park|grass|wood|forest|garden|landcover|pitch|cemetery|nature/.test(id)) {
-          layer.paint = { ...layer.paint, "fill-color": "#1a2119" };
-        } else if (/building/.test(id)) {
+          continue;
+        }
+        if (type === "fill") {
+          if (/water|ocean|sea|lake|river/.test(id)) {
+            layer.paint = { ...layer.paint, "fill-color": "#182430" };
+          } else if (/park|grass|wood|forest|garden|landcover|pitch|cemetery|nature/.test(id)) {
+            layer.paint = { ...layer.paint, "fill-color": "#1a2119" };
+          } else if (/building/.test(id)) {
+            layer.paint = {
+              ...layer.paint,
+              "fill-color": "#1e2228",
+              "fill-outline-color": "#272c33",
+            };
+          } else if (/landuse|residential|commercial|industrial|sand|ice/.test(id)) {
+            layer.paint = { ...layer.paint, "fill-color": "#171a1e" };
+          }
+          continue;
+        }
+        if (type === "line") {
+          let colour = "#2b3138";
+          if (/boundary/.test(id)) colour = "#2f353d";
+          else if (/motorway|trunk/.test(id)) colour = "#4d555f";
+          else if (/primary/.test(id)) colour = "#414952";
+          else if (/secondary/.test(id)) colour = "#373e46";
+          else if (/tertiary/.test(id)) colour = "#31373e";
+          else if (/rail|transit/.test(id)) colour = "#333a43";
+          layer.paint = { ...layer.paint, "line-color": colour };
+          continue;
+        }
+        if (type === "symbol") {
           layer.paint = {
             ...layer.paint,
-            "fill-color": "#1e2228",
-            "fill-outline-color": "#272c33",
+            "text-color": "#a7aeb8",
+            "text-halo-color": "#0e1012",
+            "text-halo-width": 1.3,
           };
-        } else if (/landuse|residential|commercial|industrial|sand|ice/.test(id)) {
-          layer.paint = { ...layer.paint, "fill-color": "#171a1e" };
         }
-        continue;
       }
-      if (type === "line") {
-        let colour = "#2b3138";
-        if (/boundary/.test(id)) colour = "#2f353d";
-        else if (/motorway|trunk/.test(id)) colour = "#4d555f";
-        else if (/primary/.test(id)) colour = "#414952";
-        else if (/secondary/.test(id)) colour = "#373e46";
-        else if (/tertiary/.test(id)) colour = "#31373e";
-        else if (/rail|transit/.test(id)) colour = "#333a43";
-        layer.paint = { ...layer.paint, "line-color": colour };
-        continue;
-      }
-      if (type === "symbol") {
-        layer.paint = {
-          ...layer.paint,
-          "text-color": "#a7aeb8",
-          "text-halo-color": "#0e1012",
-          "text-halo-width": 1.3,
-        };
-      }
+      return doc as unknown as StyleSpecification;
+    } catch {
+      return MAP_STYLE;
     }
-    return doc as unknown as StyleSpecification;
-  } catch {
-    return MAP_STYLE;
-  }
+  })();
+  return nightAtlasStylePromise;
 }
 
 function featureCollection(places: Place[]) {
@@ -177,6 +185,7 @@ export default function PlaceMap({
   onPin,
   requestPin,
   reputationMode = false,
+  onViewportChange,
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapInstance | null>(null);
@@ -190,6 +199,10 @@ export default function PlaceMap({
   // shared status state was already "ready" from a previous map instance.
   const [styleEpoch, setStyleEpoch] = useState(0);
   const useClusters = places.length > 30;
+  const geo = useGeolocation();
+  const viewportCallback = useRef(onViewportChange);
+  viewportCallback.current = onViewportChange;
+  const userMarker = useRef<Marker | null>(null);
   placesRef.current = places;
   callbacks.current = { onSelect, onPin };
 
@@ -200,13 +213,13 @@ export default function PlaceMap({
     let timer: ReturnType<typeof setTimeout>;
     void (async () => {
       try {
-        const [lib, worker] = await Promise.all([
+        const [lib, worker, style] = await Promise.all([
           import("maplibre-gl"),
           import("maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url"),
+          loadNightAtlasStyle(),
         ]);
         if (disposed || !container.current) return;
         lib.setWorkerUrl(worker.default);
-        const style = await loadNightAtlasStyle();
         if (disposed || !container.current) return;
         const instance = new lib.Map({
           container: container.current,
@@ -329,7 +342,13 @@ export default function PlaceMap({
 
   // Fit the viewport to the actual results on first load instead of a hardcoded city.
   useEffect(() => {
-    if (status !== "ready" || !map.current || fitted.current || places.length === 0) return;
+    if (status !== "ready" || !map.current || fitted.current) return;
+    if (geo.position) {
+      fitted.current = true;
+      map.current.easeTo({ center: [geo.position.lng, geo.position.lat], zoom: 13.5, duration: 0 });
+      return;
+    }
+    if (places.length === 0) return;
     fitted.current = true;
     let west = Infinity;
     let south = Infinity;
@@ -357,7 +376,7 @@ export default function PlaceMap({
     } catch {
       /* single point or degenerate bounds: keep default centre */
     }
-  }, [status, places, styleEpoch]);
+  }, [status, places, styleEpoch, geo.position]);
 
   useEffect(() => {
     if (status !== "ready" || !map.current) return;
@@ -374,7 +393,7 @@ export default function PlaceMap({
         element.setAttribute("aria-label", `Select ${place.name}`);
         element.setAttribute("aria-pressed", String(place.id === selectedId));
         const accent = reputationMode
-          ? REPUTATION_TOKENS[classifyRating(place.averageRating, place.reviewCount)].accent
+          ? REPUTATION_TOKENS[classifyPlaceReputation(place)].accent
           : null;
         element.innerHTML = markerMarkup(place.category as CategoryId, {
           selected: place.id === selectedId,
@@ -410,9 +429,90 @@ export default function PlaceMap({
       });
   }, [selectedId, status, places, styleEpoch]);
 
+  // User position indicator + accuracy radius.
+  useEffect(() => {
+    if (status !== "ready" || !map.current) return;
+    const instance = map.current;
+    let disposed = false;
+    void import("maplibre-gl")
+      .then((lib) => {
+        if (disposed || !geo.position) {
+          userMarker.current?.remove();
+          userMarker.current = null;
+          return;
+        }
+        userMarker.current?.remove();
+        const element = document.createElement("div");
+        element.className = "user-position";
+        element.setAttribute("aria-label", "Approximate location");
+        element.innerHTML = `<span class="user-position-dot"></span>`;
+        userMarker.current = new lib.Marker({ element, anchor: "center" })
+          .setLngLat([geo.position.lng, geo.position.lat])
+          .addTo(instance);
+      })
+      .catch(() => {
+        // The map remains usable if the optional location marker fails.
+      });
+    return () => {
+      disposed = true;
+      userMarker.current?.remove();
+      userMarker.current = null;
+    };
+  }, [status, geo.position, styleEpoch]);
+
+  // Viewport change callback (debounced).
+  useEffect(() => {
+    if (status !== "ready" || !map.current) return;
+    const instance = map.current;
+    let timer: ReturnType<typeof setTimeout>;
+    const emit = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const b = instance.getBounds();
+        const rawWest = b.getWest();
+        const rawEast = b.getEast();
+        const wrap = (lng: number) => ((((lng + 180) % 360) + 360) % 360) - 180;
+        const fullWorld = rawEast - rawWest >= 360;
+        viewportCallback.current?.(
+          {
+            west: fullWorld ? -180 : wrap(rawWest),
+            south: Math.max(-90, b.getSouth()),
+            east: fullWorld ? 180 : wrap(rawEast),
+            north: Math.min(90, b.getNorth()),
+          },
+          instance.getZoom(),
+        );
+      }, 450);
+    };
+    instance.on("moveend", emit);
+    // initial emit after load
+    timer = setTimeout(emit, 600);
+    return () => {
+      instance.off("moveend", emit);
+      clearTimeout(timer);
+    };
+  }, [status, styleEpoch]);
+
   return (
     <div className="map-surface">
       <div ref={container} className="map-canvas" aria-label="Interactive place map" />
+      {geo.position && (
+        <button
+          type="button"
+          className="map-recenter"
+          aria-label="Recenter map on your location"
+          onClick={() => {
+            if (geo.position && map.current)
+              map.current.easeTo({
+                center: [geo.position.lng, geo.position.lat],
+                zoom: 14,
+                duration: 400,
+              });
+          }}
+        >
+          <span aria-hidden="true">◎</span>
+        </button>
+      )}
       {status !== "ready" && (
         <div className="map-state" role="status">
           <MapPin size={28} />

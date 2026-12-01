@@ -30,6 +30,7 @@ const place: Place = {
   verification: "imported",
   reviewCount: 0,
   averageRating: null,
+  negativeReviewCount: 0,
 };
 
 function review(id: string, rating = 4): Review {

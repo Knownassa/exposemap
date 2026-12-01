@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useRouter } from "@tanstack/react-router";
 import {
   ArrowUpRight,
@@ -16,8 +16,8 @@ import { Header } from "./header";
 import { WriteReview } from "./write-review";
 import { MapView } from "./map-view";
 import { MarkerIcon } from "./marker-icon";
-import { classifyRating, REPUTATION_TOKENS } from "@/domain/reputation";
-import type { Category, CategoryId, Place } from "@/domain/types";
+import { classifyPlaceReputation, REPUTATION_TOKENS } from "@/domain/reputation";
+import type { Category, CategoryId, MapBounds, Place } from "@/domain/types";
 import { searchPlacesFn } from "@/api/places";
 
 interface Coverage {
@@ -59,17 +59,33 @@ export function Explore({ initialPlaces, categories, coverage }: Props) {
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
   const firstSearch = useRef(true);
+  const [viewportBounds, setViewportBounds] = useState<MapBounds | null>(null);
+  const [viewportZoom, setViewportZoom] = useState<number | null>(null);
+  const [areaSearching, setAreaSearching] = useState(false);
+  const [areaError, setAreaError] = useState("");
+  const [autoArea, setAutoArea] = useState(false);
+  const [areaHint, setAreaHint] = useState("");
+  const viewportRequest = useRef(0);
+  const activeSearch = useRef<AbortController | null>(null);
+  const lastViewportKey = useRef("");
 
   useEffect(() => {
+    viewportRequest.current += 1;
+    activeSearch.current?.abort();
+    lastViewportKey.current = "";
+    setAreaSearching(false);
     if (firstSearch.current && !query && !category) {
       firstSearch.current = false;
       return;
     }
     let cancelled = false;
+    const controller = new AbortController();
+    activeSearch.current = controller;
     const timer = setTimeout(() => {
       setSearching(true);
       setSearchError("");
       searchPlacesFn({
+        signal: controller.signal,
         data: {
           query,
           ...(category ? { category: category as CategoryId } : {}),
@@ -90,16 +106,61 @@ export function Explore({ initialPlaces, categories, coverage }: Props) {
     }, 240);
     return () => {
       cancelled = true;
+      controller.abort();
       clearTimeout(timer);
     };
   }, [query, category]);
 
   const active = selected && places.some((place) => place.id === selected.id) ? selected : null;
 
+  const runViewportSearch = useCallback(
+    async (bounds: MapBounds, zoom: number, cat: string) => {
+      if (zoom < 9) {
+        viewportRequest.current += 1;
+        activeSearch.current?.abort();
+        lastViewportKey.current = "";
+        setAreaSearching(false);
+        setAreaHint("Zoom in to search this area.");
+        return;
+      }
+      setAreaHint("");
+      const key = `${bounds.west.toFixed(3)},${bounds.south.toFixed(3)},${bounds.east.toFixed(3)},${bounds.north.toFixed(3)},${cat},${zoom >= 14 ? "high" : zoom >= 12 ? "mid" : "low"}`;
+      if (key === lastViewportKey.current) return;
+      lastViewportKey.current = key;
+      activeSearch.current?.abort();
+      const controller = new AbortController();
+      activeSearch.current = controller;
+      const req = ++viewportRequest.current;
+      setAreaSearching(true);
+      setAreaError("");
+      const limit = zoom >= 14 ? 200 : zoom >= 12 ? 120 : 60;
+      try {
+        const results = await searchPlacesFn({
+          signal: controller.signal,
+          data: {
+            query: "",
+            ...(cat ? { category: cat as CategoryId } : {}),
+            bounds,
+            limit,
+          },
+        });
+        if (req !== viewportRequest.current) return;
+        setPlaces(results);
+      } catch {
+        if (req !== viewportRequest.current) return;
+        lastViewportKey.current = "";
+        setAreaError("Area search is temporarily unavailable.");
+      } finally {
+        if (req === viewportRequest.current) setAreaSearching(false);
+      }
+    },
+    [setPlaces],
+  );
+
   const reputation = useMemo(() => {
     const map = new Map<string, { label: string; accent: string; surface: string }>();
     for (const place of places) {
-      const classification = classifyRating(place.averageRating, place.reviewCount);
+      const classification = classifyPlaceReputation(place);
       const tokens = REPUTATION_TOKENS[classification];
       map.set(place.id, {
         label: classification,
@@ -140,6 +201,13 @@ export function Explore({ initialPlaces, categories, coverage }: Props) {
           selectedId={active?.id ?? null}
           onSelect={select}
           reputationMode={mode === "reputation"}
+          onViewportChange={(bounds, zoom) => {
+            setViewportBounds(bounds);
+            setViewportZoom(zoom);
+            if (autoArea && !query) {
+              runViewportSearch(bounds, zoom, category);
+            }
+          }}
         />
       </div>
 
@@ -349,6 +417,29 @@ export function Explore({ initialPlaces, categories, coverage }: Props) {
           </div>
 
           <div className="panel-footer">
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  if (viewportBounds && viewportZoom !== null)
+                    runViewportSearch(viewportBounds, viewportZoom, category);
+                }}
+                disabled={!viewportBounds || areaSearching}
+              >
+                {areaSearching ? "Searching area…" : "Search this area"}
+              </button>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12 }}>
+                <input
+                  type="checkbox"
+                  checked={autoArea}
+                  onChange={(e) => setAutoArea(e.target.checked)}
+                />
+                Auto-update
+              </label>
+            </div>
+            {areaHint && <p className="panel-credit">{areaHint}</p>}
+            {areaError && <p className="notice notice-warn">{areaError}</p>}
             <button type="button" className="btn btn-sm" onClick={() => openReview(active)}>
               <MapPin aria-hidden="true" />
               Can’t find it? Request a place

@@ -20,41 +20,8 @@ export async function loadExploreData() {
     getCoverageStats(),
     getCurrentViewer(),
   ]);
-  const placesWithReputation = places.map((place) => {
-    const { averageRating, reviewCount } = place;
-    // Calculate reputation classification
-    const config = { minReviewsForPlaceTheme: 5 } as const;
-    let classification: "excellent" | "good" | "mixed" | "poor" | "very-poor" | "insufficient" =
-      "insufficient";
-    let accent = "#929BA8";
-    let tintedSurface = "#24272D";
-    if (reviewCount && reviewCount >= config.minReviewsForPlaceTheme && averageRating !== null) {
-      if (averageRating >= 4.5) {
-        classification = "excellent";
-        accent = "#C9F36A";
-        tintedSurface = "#252F1B";
-      } else if (averageRating >= 3.5) {
-        classification = "good";
-        accent = "#68D5A0";
-        tintedSurface = "#1B3028";
-      } else if (averageRating >= 2.5) {
-        classification = "mixed";
-        accent = "#F3CF65";
-        tintedSurface = "#322D1E";
-      } else if (averageRating >= 2.0) {
-        classification = "poor";
-        accent = "#FFAA60";
-        tintedSurface = "#35271F";
-      } else {
-        classification = "very-poor";
-        accent = "#FF646B";
-        tintedSurface = "#361F25";
-      }
-    }
-    return { ...place, classification, accent, tintedSurface };
-  });
   return {
-    places: placesWithReputation,
+    places,
     categories,
     coverage,
     viewer,

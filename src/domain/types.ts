@@ -61,6 +61,7 @@ export interface Place {
   verification: Verification;
   reviewCount: number;
   averageRating: number | null;
+  negativeReviewCount: number;
 }
 
 export type ReviewStatus = "pending" | "published" | "removed";

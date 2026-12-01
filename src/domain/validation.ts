@@ -38,6 +38,7 @@ export const searchSchema = z.object({
       east: z.number().min(-180).max(180),
       north: z.number().min(-90).max(90),
     })
+    .refine((bounds) => bounds.south < bounds.north, "Invalid latitude bounds.")
     .optional(),
   limit: z.number().int().min(1).max(500).optional(),
 });

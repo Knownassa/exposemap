@@ -98,8 +98,31 @@ export function classifyReputation(
   place: Place,
   config: ReputationConfig = DEFAULT_REPUTATION_CONFIG,
 ): { classification: ReputationClassification; tokens: ReputationTokens } {
-  const classification = classifyRating(place.averageRating, place.reviewCount ?? 0, config);
+  const classification = classifyPlaceReputation(place, config);
   return { classification, tokens: REPUTATION_TOKENS[classification] };
+}
+
+/**
+ * Authoritative place-level reputation classification, combining average rating,
+ * review count and negative-review majority. Used by map markers, place results
+ * and selected-place previews so all surfaces agree.
+ */
+export function classifyPlaceReputation(
+  place: Place,
+  config: ReputationConfig = DEFAULT_REPUTATION_CONFIG,
+): ReputationClassification {
+  const reviewCount = place.reviewCount ?? 0;
+  const averageRating = place.averageRating;
+  const negativeCount = place.negativeReviewCount ?? 0;
+  let classification = classifyRating(averageRating, reviewCount, config);
+  if (
+    classification !== "insufficient" &&
+    reviewCount >= config.minReviewsForPlaceTheme &&
+    negativeCount / reviewCount > 0.5
+  ) {
+    classification = "very-poor";
+  }
+  return classification;
 }
 
 /** Calculate detailed reputation statistics */
@@ -179,10 +202,7 @@ export function classifyReputationStats(
 ): { classification: ReputationClassification; tokens: ReputationTokens } {
   let classification = classifyRating(stats.averageRating, stats.totalReviews, config);
   if (classification !== "insufficient" && stats.negativePercentage > 50) {
-    classification =
-      stats.averageRating !== null && stats.averageRating >= config.mixedThreshold
-        ? "poor"
-        : "very-poor";
+    classification = "very-poor";
   }
   return { classification, tokens: REPUTATION_TOKENS[classification] };
 }
