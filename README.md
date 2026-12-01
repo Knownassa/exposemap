@@ -37,11 +37,11 @@ coverage.
 
 ## Quick start
 
-Prerequisites: [Bun](https://bun.sh/), Podman, and a free port `55432`.
+Prerequisites: [Bun](https://bun.sh/), Node.js 24, Podman, the `psql` client, and a free port `55432`.
 
 ```sh
 cp .env.example .env
-bun install
+bun install --frozen-lockfile
 bun run db:up
 bun run db:migrate
 bun run db:seed
@@ -84,8 +84,7 @@ bun run moderator:create
   `bbox=-0.132,51.516,-0.124,51.521` (central Bloomsbury, London).
 - Licence: ODbL-1.0. Attribution: `© OpenStreetMap contributors`.
 - The generated seed at `db/seed/places-bloomsbury.json` contains 185 real places and
-  their provenance. It is committed so the seed is reproducible without calling a public
-  API during setup.
+  their provenance. Setup uses that file without calling a public API.
 - `bun run import:osm` regenerates the seed from the live OSM API and caches the XML under
   `.cache/` (ignored by Git).
 - The earlier fictional demonstration fixture has been removed. No fictional records are
@@ -106,8 +105,8 @@ bun run db:migrate   # apply db/migrations
 bun run db:seed      # upsert the Bloomsbury place seed
 ```
 
-If an applied migration file changes, reset the local database. Migration checksums are
-recorded, so edits to already-applied files are not silently reused.
+Add a numbered migration for schema changes. The runner records checksums and rejects
+edits to applied migrations. Reset only a disposable local database.
 
 ## Documentation
 
@@ -119,14 +118,12 @@ recorded, so edits to already-applied files are not silently reused.
 - [`DESIGN.md`](DESIGN.md) — visual tokens and screen patterns.
 - [`docs/design/`](docs/design) — design principles, tokens and accessibility notes.
 
-## Deployment status
+## Hosting on Vercel with Neon
 
-`bun run build` succeeds, but the generated Nitro output targets Cloudflare Workers.
-The current data access uses `pg` over TCP and `node:crypto`, which cannot run unchanged
-on the Workers runtime. The MVP is verified with `bun run dev` on Node. A production host
-must either run a Node server or move persistence to a Workers-compatible driver
-(for example Neon HTTP) before deployment. This is documented as an open blocker rather
-than treated as production-ready.
+Vercel runs the TanStack Start app on Node.js 24; Neon hosts Postgres with PostGIS.
+`bun run build:vercel` generates the Vercel deployment artifact locally. See the
+[deployment runbook](docs/DEVELOPMENT.md#deployment) for environment variables,
+initial migrations and preview verification. The hosted deployment is still pending.
 
 ## Licence
 

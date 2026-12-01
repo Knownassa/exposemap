@@ -1,8 +1,11 @@
-import { deleteCookie, getCookie, setCookie } from "@tanstack/react-start/server";
+import { deleteCookie, getCookie, getRequest, setCookie } from "@tanstack/react-start/server";
+import { extractNeonAuthCookies } from "@neon/auth/server";
 
 import { serverEnv } from "./env";
+import { getManagedAuth } from "./neon-auth";
 import {
   createSessionRecord,
+  findManagedViewer,
   resolveSessionToken,
   revokeSessionToken,
   type CreatedSession,
@@ -48,10 +51,16 @@ export async function endCurrentSession(): Promise<void> {
   deleteCookie(SESSION_COOKIE, COOKIE_OPTIONS);
 }
 
+export function getManagedSessionAuth() {
+  if (!extractNeonAuthCookies(getRequest().headers)) return null;
+  return getManagedAuth();
+}
+
 export async function getCurrentViewer(): Promise<Viewer | null> {
   const token = getCookie(SESSION_COOKIE);
-  if (!token) return null;
-  return resolveSessionToken(token);
+  if (token) return resolveSessionToken(token);
+  const session = await getManagedSessionAuth()?.getSession();
+  return session?.data?.user ? findManagedViewer(session.data.user.id) : null;
 }
 
 export async function requireViewer(): Promise<Viewer> {

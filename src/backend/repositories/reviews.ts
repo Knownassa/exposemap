@@ -1,5 +1,6 @@
 import { DomainError } from "@/domain/errors";
 import { assessReviewRisk } from "@/domain/moderation";
+import { DEFAULT_FEATURED_POLICY, isFeaturedEligible } from "@/domain/reviews";
 import type { FeaturedReviewPolicy, Review, ReviewStatus } from "@/domain/types";
 import { query, withTransaction } from "../db";
 import { serverEnv } from "../env";
@@ -159,7 +160,8 @@ export async function updateReview(input: {
     );
     const review = existing.rows[0];
     if (!review) throw new DomainError("Review not found.");
-    if (review.author_id !== input.authorId) throw new DomainError("You can only edit your own review.");
+    if (review.author_id !== input.authorId)
+      throw new DomainError("You can only edit your own review.");
     if (review.status === "removed") throw new DomainError("A removed review cannot be edited.");
 
     const assessment = assessReviewRisk({ title: input.title, body: input.body });
@@ -225,8 +227,10 @@ export async function voteOnReview(input: {
     }>("select author_id, status from reviews where id = $1 for update", [input.reviewId]);
     const review = reviewResult.rows[0];
     if (!review) throw new DomainError("Review not found.");
-    if (review.status !== "published") throw new DomainError("Only published reviews can be voted on.");
-    if (review.author_id === input.userId) throw new DomainError("You cannot vote on your own review.");
+    if (review.status !== "published")
+      throw new DomainError("Only published reviews can be voted on.");
+    if (review.author_id === input.userId)
+      throw new DomainError("You cannot vote on your own review.");
 
     if (input.direction === 0) {
       await client.query("delete from review_votes where review_id = $1 and user_id = $2", [
@@ -265,8 +269,10 @@ export async function reportReview(input: {
     [input.reviewId],
   );
   const row = review.rows[0];
-  if (!row || row.status !== "published") throw new DomainError("Review is not available for reporting.");
-  if (row.author_id === input.reporterId) throw new DomainError("You cannot report your own review.");
+  if (!row || row.status !== "published")
+    throw new DomainError("Review is not available for reporting.");
+  if (row.author_id === input.reporterId)
+    throw new DomainError("You cannot report your own review.");
   try {
     const result = await query<{ id: string }>(
       `insert into review_reports (review_id, reporter_user_id, reason, details)
@@ -296,11 +302,15 @@ export async function getFeaturedPolicy(): Promise<FeaturedReviewPolicy> {
     "select value from app_settings where key = 'featured_review'",
   );
   const saved = result.rows[0]?.value ?? {};
+  const upvotes = Number(saved.minUpvotes ?? serverEnv.featured.minUpvotes);
+  const ratio = Number(saved.minRatio ?? serverEnv.featured.minRatio);
   return {
-    minUpvotes: Number(saved.minUpvotes ?? serverEnv.featured.minUpvotes),
-    minRatio: Number(saved.minRatio ?? serverEnv.featured.minRatio),
-    requireModerationApproval:
-      saved.requireModerationApproval ?? serverEnv.featured.requireModerationApproval,
+    minUpvotes:
+      Number.isSafeInteger(upvotes) && upvotes >= 101
+        ? upvotes
+        : DEFAULT_FEATURED_POLICY.minUpvotes,
+    minRatio: ratio >= 0.8 && ratio <= 1 ? ratio : DEFAULT_FEATURED_POLICY.minRatio,
+    requireModerationApproval: true,
   };
 }
 
@@ -494,12 +504,32 @@ export async function moderateReview(input: {
     "approve-review" | "remove-review" | "restore-review" | "approve-featured" | "revoke-featured";
   reason: string;
 }): Promise<void> {
+  const policy = input.action === "approve-featured" ? await getFeaturedPolicy() : null;
   await withTransaction(async (client) => {
-    const review = await client.query<{ status: ReviewStatus }>(
-      "select status from reviews where id = $1 for update",
-      [input.reviewId],
-    );
-    if (!review.rows[0]) throw new DomainError("Review not found.");
+    const review = await client.query<
+      Pick<ReviewRow, "status" | "title" | "upvote_count" | "downvote_count">
+    >("select status, title, upvote_count, downvote_count from reviews where id = $1 for update", [
+      input.reviewId,
+    ]);
+    const row = review.rows[0];
+    if (!row) throw new DomainError("Review not found.");
+    if (
+      policy &&
+      !isFeaturedEligible(
+        {
+          status: row.status,
+          title: row.title,
+          upvotes: row.upvote_count,
+          downvotes: row.downvote_count,
+          featuredApproved: true,
+        },
+        policy,
+      )
+    ) {
+      throw new DomainError(
+        `Featured headlines need a published review with at least ${policy.minUpvotes} upvotes and a ${policy.minRatio * 100}% upvote ratio.`,
+      );
+    }
     switch (input.action) {
       case "approve-review":
       case "restore-review":

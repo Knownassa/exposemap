@@ -57,5 +57,5 @@
 - Details are optional and bounded.
 - Duplicate open reports are rejected with a plain explanation.
 - Corrections name the field, the suggested value and an optional note.
-- Missing-place duplicate candidates are surfaced before submission and stored for
-  moderation review.
+- Missing-place duplicate candidates are returned on submission and their IDs are
+  stored in the audit log.

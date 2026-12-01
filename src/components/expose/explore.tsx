@@ -44,6 +44,7 @@ interface Props {
   initialPlaces: Place[];
   categories: Category[];
   coverage: Coverage;
+  hasOsmExport?: boolean;
 }
 
 const categoryIcons: Record<CategoryId, typeof Building2> = {
@@ -63,7 +64,7 @@ const categoryIcons: Record<CategoryId, typeof Building2> = {
   other: MapPin,
 };
 
-export function Explore({ initialPlaces, categories, coverage }: Props) {
+export function Explore({ initialPlaces, categories, coverage, hasOsmExport }: Props) {
   const router = useRouter();
   const [places, setPlaces] = useState(initialPlaces);
   const [query, setQuery] = useState("");
@@ -135,7 +136,7 @@ export function Explore({ initialPlaces, categories, coverage }: Props) {
           <MapPin aria-hidden="true" />
           <span className="visually-hidden">Location coverage</span>
           <span className="coverage-label">
-            Bloomsbury, London · {coverage.placeCount} imported
+            Coverage · {coverage.placeCount} places
           </span>
         </label>
         <label className="filter-control">
@@ -255,8 +256,7 @@ export function Explore({ initialPlaces, categories, coverage }: Props) {
               <Search size={28} />
               <h2>No matching places</h2>
               <p>
-                Try another name, address or category. This pilot imports a real OpenStreetMap
-                extract for central Bloomsbury, London, so coverage is intentionally limited.
+                Try another name, address, category or location. Coverage is currently limited to imported OpenStreetMap records.
               </p>
               <Button variant="outline" onClick={reset}>
                 Clear filters
@@ -275,6 +275,15 @@ export function Explore({ initialPlaces, categories, coverage }: Props) {
                 OpenStreetMap contributors
               </a>{" "}
               ({coverage.sourceLicense ?? "ODbL"}). Reviews are independent user opinions.
+              {hasOsmExport && (
+                <>
+                  {" "}
+                  <a href="/data.osm.json" className="underline">
+                    Download the source extract
+                  </a>
+                  .
+                </>
+              )}
             </p>
           </div>
         </section>
@@ -283,8 +292,7 @@ export function Explore({ initialPlaces, categories, coverage }: Props) {
           <div className="map-note">
             <MapPin />
             <span>
-              {coverage.placeCount} imported places · {coverage.publishedReviewCount} published
-              reviews
+              {coverage.placeCount} places · {coverage.publishedReviewCount} published reviews
             </span>
           </div>
           {active && (

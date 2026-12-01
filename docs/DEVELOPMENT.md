@@ -3,18 +3,18 @@
 ## Prerequisites
 
 - Bun 1.4 or newer.
-- Podman with a working machine.
+- Node.js 24, Podman, and the PostgreSQL `psql` client.
 - Free TCP port `55432` for the local PostGIS container.
 - No cloud account, database add-on or API key is required.
 
-The application runs through `bun run dev` on the Node runtime. The build also produces a
-Cloudflare Worker artifact; see [Deployment](#deployment) for the known mismatch.
+The application runs through `bun run dev` on Node. See [Deployment](#deployment) for
+the separate Vercel build.
 
 ## First setup
 
 ```sh
 cp .env.example .env
-bun install
+bun install --frozen-lockfile
 bun run db:up
 bun run db:migrate
 bun run db:seed
@@ -23,15 +23,24 @@ bun run dev
 
 `bun run db:up` starts `postgis/postgis:17-3.5-alpine` as container `exposemap-db` with
 volume `exposemap-pgdata`, waits for the container server, then waits for a real host
-connection on `127.0.0.1:55432`. That second check matters: the PostGIS image briefly
-runs a temporary init server on the same port.
+connection on `127.0.0.1:55432`. The image briefly runs a temporary init server, so the
+script checks host connectivity before it ensures the test database exists.
 
 The development database is `exposemap` and the test database is `exposemap_test`.
 Both use user/password `exposemap` locally. These credentials are development-only.
 
 ## Environment
 
-`.env` is loaded by Bun and Vite. `.env.example` documents the defaults:
+`.env` is loaded by Bun and Vite for local Podman development. Keep the environments separate:
+
+| File | Used for |
+| --- | --- |
+| `.env` | Local app and development database |
+| `.env.test.local` | `TEST_DATABASE_URL` for Vitest and `db:test:migrate`; defaults to the local test database when omitted |
+| `.env.vercel.local` | Vercel Production runtime values; set `PUBLIC_BASE_URL` to the final HTTPS origin before importing |
+| `.env.neon-admin.local` | Neon operator credentials for migrations, uploads and service checks; keep out of Vercel |
+
+All four files are gitignored. `.env.example` documents the local defaults:
 
 | Variable | Purpose | Local default |
 | --- | --- | --- |
@@ -59,9 +68,8 @@ bun run db:test:migrate
 ```
 
 Migrations live in `db/migrations/` and run in filename order inside transactions.
-Applied filenames and SHA-256 checksums are stored in `schema_migrations`. Editing an
-applied migration raises an error; reset the local database instead of trying to patch
-the checksum.
+Applied filenames and SHA-256 checksums are stored in `schema_migrations`. Add a new
+numbered migration for schema changes. Reset is for disposable local databases only.
 
 Do not edit `supabase/migrations/` or `drizzle/`; those are Lovable-managed. ExposeMap's
 schema is independent and reproducible.
@@ -186,19 +194,67 @@ reconnects on the next query.
 
 ### Port already in use
 
-Change the host port in `scripts/db.ts` and both URLs in `.env`, or stop the process
+Change the host port in `scripts/db.ts`, `.env` and `.env.test.local`, or stop the process
 using `55432`/`8080`. The Vite dev server defaults to `8080`.
 
 ## Deployment
 
-Local verification uses `bun run dev`. `bun run build` succeeds and generates a Nitro
-Cloudflare Worker plus `wrangler.json`, but `pg` needs TCP and `node:crypto` scrypt needs
-Node compatibility. Do not treat the Worker artifact as deployable until one of these is
-chosen:
+Use [TanStack Start on Vercel](https://vercel.com/docs/frameworks/full-stack/tanstack-start)
+with Node.js 24 and Fluid Compute. `vercel.json` selects the framework and runs
+`bun run build:vercel`, which writes the Nitro artifact to `.vercel/output`. Leave
+Vercel's output directory override unset. `bun run build` remains available for Lovable.
 
-- a Node host for the existing server layer; or
-- a Workers-compatible PostgreSQL driver and password strategy behind the same
-  repository interfaces.
+1. Use the linked Neon project and a separate branch for previews. Place the
+   Vercel Functions region near the Neon compute. Keep previews behind Vercel Deployment
+   Protection while testing.
+2. On the preview branch, set `DATABASE_URL_UNPOOLED` in your local shell or a private
+   environment file to the direct URL from Neon. Run the commands below on that branch
+   first. The migration creates PostGIS, `pgcrypto` and `pg_trgm`; the seed contains
+   only the attributed OpenStreetMap records. Keep migrations outside the Vercel build.
 
-`PUBLIC_BASE_URL` must be the real HTTPS origin for canonical URLs, sitemap entries and
-Open Graph metadata. Set `SESSION_COOKIE_SECURE=true` in that environment.
+   ```sh
+   DATABASE_URL="${DATABASE_URL_UNPOOLED:?Set the direct Neon URL first}" bun run db:migrate
+   DATABASE_URL="${DATABASE_URL_UNPOOLED:?Set the direct Neon URL first}" bun run db:seed
+   ```
+
+   Run `neon deploy --no-env-pull` on the intended branch and
+   `bun --env-file=.env.neon-admin.local run neon:upload-osm` with the matching
+   admin environment to publish the attributed OSM snapshot. The bucket
+   remains private; the Function serves only the fixed public export key.
+
+3. Set these server-side variables in Vercel, scoped separately to Preview and Production:
+
+   | Variable | Value |
+   | --- | --- |
+   | `DATABASE_URL` | The corresponding branch's [pooled Neon URL](https://neon.com/docs/connect/connection-pooling), with TLS options from Neon |
+   | `PUBLIC_BASE_URL` | The HTTPS origin for that environment; production should use the canonical domain |
+   | `PRIVACY_SALT` | A distinct random secret per environment |
+   | `SESSION_COOKIE_SECURE` | `true` |
+   | `NEON_AUTH_BASE_URL` | The branch's managed Auth URL |
+   | `NEON_AUTH_COOKIE_SECRET` | A distinct 32+ character secret generated for the app |
+   | `NEON_REALTIME_URL`, `NEON_REALTIME_SECRET` | Branch Realtime endpoint and server-side signing secret |
+   | `NEON_BRANCH_ID`, `NEON_FUNCTION_HOST_SUFFIX` | Resolve the branch's Function for the public source export |
+
+4. Deploy a preview and verify `/explore`, a place page and `/sitemap.xml`. On the
+   preview branch, also verify sign-up, session persistence, review publication,
+   vote switching and moderator access. Apply the same migrations and seed to
+   production using its **direct** URL before deploying production.
+
+Keep connection strings and the privacy salt out of Git and out of `VITE_` variables.
+Do not point `TEST_DATABASE_URL` at production: the integration suite writes test records.
+
+To refresh operator credentials without overwriting local settings, use
+`neon env pull --branch <branch> --file .env.neon-admin.local`. Add the actual app
+origins to your Neon Auth and Realtime configuration before hosting. New accounts use
+Neon Auth when both Auth settings are present; existing first-party accounts keep their
+credentials. To promote an existing managed user, run `moderator:create` with
+`MODERATOR_EMAIL` on the intended database.
+
+Managed Auth on the verification branch returned `404` for self-service account
+deletion. The app reports that failure and leaves the linked user intact. Resolve
+this through a verified operator deletion process before enabling public signup.
+
+Run `bun --env-file=.env.neon-admin.local run neon:check <running-app-origin>` to verify PostGIS, compare the source
+download byte-for-byte, and check the AI Gateway model catalog. This check sends no
+inference request. Neon currently reports zero enabled models, and ExposeMap has no
+Neon inference path.

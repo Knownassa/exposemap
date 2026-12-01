@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as DataDotosmDotjsonRouteImport } from './routes/data[.]osm[.]json'
 import { Route as ExploreRouteImport } from './routes/explore'
 import { Route as ModerationRouteImport } from './routes/moderation'
 import { Route as RobotsDottxtRouteImport } from './routes/robots[.]txt'
@@ -19,6 +20,11 @@ import { Route as PlacesSlugRouteImport } from './routes/places.$slug'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DataDotosmDotjsonRoute = DataDotosmDotjsonRouteImport.update({
+  id: '/data.osm.json',
+  path: '/data.osm.json',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ExploreRoute = ExploreRouteImport.update({
@@ -49,6 +55,7 @@ const PlacesSlugRoute = PlacesSlugRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/data.osm.json': typeof DataDotosmDotjsonRoute
   '/explore': typeof ExploreRoute
   '/moderation': typeof ModerationRoute
   '/robots.txt': typeof RobotsDottxtRoute
@@ -57,6 +64,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/data.osm.json': typeof DataDotosmDotjsonRoute
   '/explore': typeof ExploreRoute
   '/moderation': typeof ModerationRoute
   '/robots.txt': typeof RobotsDottxtRoute
@@ -66,6 +74,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/data.osm.json': typeof DataDotosmDotjsonRoute
   '/explore': typeof ExploreRoute
   '/moderation': typeof ModerationRoute
   '/robots.txt': typeof RobotsDottxtRoute
@@ -76,6 +85,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/data.osm.json'
     | '/explore'
     | '/moderation'
     | '/robots.txt'
@@ -84,6 +94,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/data.osm.json'
     | '/explore'
     | '/moderation'
     | '/robots.txt'
@@ -92,6 +103,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/data.osm.json'
     | '/explore'
     | '/moderation'
     | '/robots.txt'
@@ -101,6 +113,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  DataDotosmDotjsonRoute: typeof DataDotosmDotjsonRoute
   ExploreRoute: typeof ExploreRoute
   ModerationRoute: typeof ModerationRoute
   RobotsDottxtRoute: typeof RobotsDottxtRoute
@@ -115,6 +128,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/data.osm.json': {
+      id: '/data.osm.json'
+      path: '/data.osm.json'
+      fullPath: '/data.osm.json'
+      preLoaderRoute: typeof DataDotosmDotjsonRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/explore': {
@@ -157,6 +177,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  DataDotosmDotjsonRoute: DataDotosmDotjsonRoute,
   ExploreRoute: ExploreRoute,
   ModerationRoute: ModerationRoute,
   RobotsDottxtRoute: RobotsDottxtRoute,

@@ -146,6 +146,16 @@ export async function getPlaceBySlug(slug: string): Promise<Place | null> {
   return result.rows[0] ? mapPlace(result.rows[0]) : null;
 }
 
+export async function getPlaceRedirect(slug: string) {
+  const result = await query<{ slug: string; status_code: 301 | 302 | 307 | 308 }>(
+    `select p.slug, r.status_code
+       from redirects r join places p on r.to_path = '/places/' || p.slug
+      where r.from_path = $1`,
+    [`/places/${slug}`],
+  );
+  return result.rows[0] ?? null;
+}
+
 export async function listSitemapPlaces(limit = 5000): Promise<Place[]> {
   const result = await query<PlaceRow>(
     `${PLACE_SELECT}

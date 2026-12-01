@@ -61,7 +61,9 @@ describe.skipIf(!available)("database schema and repositories", () => {
       ],
     );
     authorId = users.rows.find((row) => row.email.startsWith("integration-author"))!.id;
-    voterId = users.rows.find((row) => row.email.startsWith("integration-voter-"))!.id;
+    voterId = users.rows.find(
+      (row) => row.email === `integration-voter-${suffix}@example.test`,
+    )!.id;
     voterTwoId = users.rows.find((row) => row.email.startsWith("integration-voter-two"))!.id;
     moderatorId = users.rows.find((row) => row.email.startsWith("integration-moderator"))!.id;
   });
@@ -115,6 +117,51 @@ describe.skipIf(!available)("database schema and repositories", () => {
       latitude: 51.5185,
     });
     expect(duplicates[0]).toMatchObject({ id: placeId, distanceMeters: 0 });
+  });
+
+  it("persists missing-place requests and applies approved corrections", async () => {
+    const { moderateCorrection, moderateMissingPlace, submitMissingPlace, submitPlaceCorrection } =
+      await import("@/backend/repositories/submissions");
+    const request = await submitMissingPlace({
+      name: `Integration Community Place ${suffix}`,
+      categoryId: "other",
+      longitude: -0.128,
+      latitude: 51.5185,
+      submittedBy: voterId,
+    });
+    try {
+      const accepted = await moderateMissingPlace({
+        moderatorId,
+        requestId: request.id,
+        action: "accept",
+        reason: "Confirmed place and location.",
+      });
+      expect(accepted.placeId).toBeTruthy();
+      const correctedName = `Corrected Community Place ${suffix}`;
+      const correction = await submitPlaceCorrection({
+        placeId: accepted.placeId!,
+        submittedBy: voterId,
+        field: "name",
+        suggestedValue: correctedName,
+      });
+      await moderateCorrection({
+        moderatorId,
+        correctionId: correction.id,
+        action: "accept",
+        reason: "Confirmed updated place name.",
+      });
+      const place = await pool.query("select name, verification from places where id = $1", [
+        accepted.placeId,
+      ]);
+      expect(place.rows[0]).toEqual({ name: correctedName, verification: "community" });
+    } finally {
+      await pool.query(
+        "delete from places where source_kind = 'community-request' and source_external_id = $1",
+        [`request/${request.id}`],
+      );
+      await pool.query("delete from moderation_actions where target_id = $1", [request.id]);
+      await pool.query("delete from missing_place_requests where id = $1", [request.id]);
+    }
   });
 
   it("publishes low-risk reviews and rejects a second active review", async () => {
@@ -175,10 +222,23 @@ describe.skipIf(!available)("database schema and repositories", () => {
   });
 
   it("revokes featured approval when an author edits a review", async () => {
-    const { updateReview } = await import("@/backend/repositories/reviews");
-    await pool.query("update reviews set featured_approved = true where id = $1", [
-      publishedReviewId,
-    ]);
+    const { moderateReview, updateReview, getPlaceReviews } =
+      await import("@/backend/repositories/reviews");
+    const { selectFeaturedReview } = await import("@/domain/reviews");
+    const approval = {
+      moderatorId,
+      reviewId: publishedReviewId,
+      action: "approve-featured" as const,
+      reason: "Reviewed the headline.",
+    };
+    await pool.query("update reviews set upvote_count = 100 where id = $1", [publishedReviewId]);
+    await expect(moderateReview(approval)).rejects.toThrow(/101 upvotes/);
+    await pool.query("update reviews set upvote_count = 101 where id = $1", [publishedReviewId]);
+    await moderateReview(approval);
+    expect(selectFeaturedReview(await getPlaceReviews(placeId, null))?.id).toBe(publishedReviewId);
+    await pool.query("update reviews set downvote_count = 26 where id = $1", [publishedReviewId]);
+    expect(selectFeaturedReview(await getPlaceReviews(placeId, null))).toBeNull();
+    await pool.query("update reviews set downvote_count = 0 where id = $1", [publishedReviewId]);
 
     await expect(
       updateReview({
@@ -208,6 +268,8 @@ describe.skipIf(!available)("database schema and repositories", () => {
       [publishedReviewId],
     );
     expect(row.rows[0]!.featured_approved).toBe(false);
+    expect(selectFeaturedReview(await getPlaceReviews(placeId, null))).toBeNull();
+    await pool.query("update reviews set upvote_count = 0 where id = $1", [publishedReviewId]);
 
     const revisions = await pool.query<{ count: string }>(
       "select count(*) from review_revisions where review_id = $1",
@@ -335,7 +397,7 @@ describe.skipIf(!available)("database schema and repositories", () => {
       "select count(*) from moderation_actions where moderator_id = $1",
       [moderatorId],
     );
-    expect(Number(actions.rows[0]!.count)).toBe(2);
+    expect(Number(actions.rows[0]!.count)).toBe(3);
 
     await moderateReview({
       moderatorId,
@@ -348,6 +410,25 @@ describe.skipIf(!available)("database schema and repositories", () => {
       [pendingReviewId],
     );
     expect(removed.rows[0]!.status).toBe("removed");
+  });
+
+  it("maps Neon Auth users by subject and never links an existing account by email", async () => {
+    const { deleteUser, findManagedViewer, syncManagedViewer } =
+      await import("@/backend/repositories/users");
+    const subject = `neon-test-${suffix}`;
+    const email = `managed-${suffix}@example.test`;
+    await expect(
+      syncManagedViewer({ id: subject, email: `integration-author-${suffix}@example.test` }),
+    ).rejects.toMatchObject({ code: "23505" });
+    expect(await findManagedViewer(subject)).toBeNull();
+    const viewer = await syncManagedViewer({ id: subject, email });
+    try {
+      expect(await findManagedViewer(subject)).toEqual(viewer);
+      expect((await syncManagedViewer({ id: subject, email })).id).toBe(viewer.id);
+      expect(viewer.role).toBe("member");
+    } finally {
+      await deleteUser(viewer.id);
+    }
   });
 
   it("hashes passwords and session tokens without storing plaintext", async () => {

@@ -19,13 +19,12 @@
 
 ## Next: required before a public launch
 
-- [ ] Choose and verify the production runtime. Resolve the Cloudflare Worker versus
-  `pg`/`node:crypto` mismatch.
-- [ ] Provision a managed PostgreSQL with PostGIS, apply migrations, and verify the
-  connection pool under load.
+- [x] Select Vercel Node.js and Neon Postgres with PostGIS; verify the local Vercel build.
+- [ ] Connect a Vercel preview to its own Neon branch, apply migrations, and verify
+  the live app and connection pool.
 - [ ] Replace development secrets and cookie settings; enable HTTPS and secure cookies.
-- [ ] Run a browser-based end-to-end pass on desktop and mobile for sign-up, review,
-  vote switching, reporting, moderation, corrections and missing-place acceptance.
+- [ ] Extend the Chromium smoke checks to corrections and missing-place acceptance.
+- [ ] Implement place updates for location and closure corrections.
 - [ ] Add automated HTTP-level tests around the server-function boundary and CSRF
   behaviour.
 - [ ] Back up and restore drill for the production database.
@@ -50,25 +49,22 @@
 
 ## Open decisions
 
-1. **Hosting.** A Node host preserves the current `pg` stack. A Workers host requires a
-   compatible driver and password/session strategy. The latter is more work but aligns
-   with the existing Nitro target.
-2. **Featured headline threshold.** The current policy is 101 upvotes and an 80% ratio
+1. **Featured headline threshold.** The current policy is 101 upvotes and an 80% ratio
    with explicit moderation approval. This is implemented and tested, but unrealistic
    with a small pilot population. It may need an area-specific or time-based variant.
-3. **Review authentication level.** Accounts are required for review publication.
+2. **Review authentication level.** Accounts are required for review publication.
    Whether email verification is mandatory at launch is unresolved.
-4. **Moderation staffing.** The queue and actions exist, but response-time commitments
+3. **Moderation staffing.** The queue and actions exist, but response-time commitments
    and escalation do not.
-5. **Coverage expansion.** The pilot is one London extract. A wider import needs a
+4. **Coverage expansion.** The pilot is one London extract. A wider import needs a
    repeatable source refresh, incremental updates and a way to record closures.
 
 ## Explicit blockers
 
-- The built artifact targets Cloudflare Workers while persistence uses `pg` over TCP.
-  Local development is verified on Node only.
-- No browser automation is installed. DOM tests cover dialogs, but full interactive
-  flows have not been driven through a real browser in this environment.
+- The Vercel build passes locally. Hosted database connectivity and authentication
+  remain unverified.
+- Chromium smoke checks covered the main review and voting flows. A full accessibility
+  audit is outstanding.
 - No production database, domain, TLS certificate, backup policy or monitoring exists.
 - The featured-title path cannot be exercised with genuine 101-vote content in a fresh
   local database; it is covered by deterministic tests instead.

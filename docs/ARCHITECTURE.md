@@ -95,7 +95,7 @@ All ExposeMap tables live in `db/migrations/`, not in Lovable-managed directorie
 | `audit_log` | Security and content events |
 | `rate_limits` | Hashed-subject counters per scope and window |
 | `seo_metadata` | Per-place overrides and featured review reference |
-| `redirects` | Reserved redirect table |
+| `redirects` | Old place paths mapped to current place paths |
 | `app_settings` | Featured-review policy and future settings |
 
 Important database guarantees:
@@ -122,7 +122,7 @@ Important database guarantees:
 - Rate limits hash the subject with `PRIVACY_SALT` before storage. Subjects are user ids
   for signed-in actions and request IPs for sign-up/sign-in.
 - Account deletion removes the user row, which cascades to sessions, reviews and votes.
-  The audit entry records the deleted email without retaining credentials.
+  The audit entry records the deleted account ID without retaining its email or credentials.
 
 First-party auth was chosen over installing Better Auth to keep the local MVP
 dependency-light and auditable. The boundary is deliberately small; a later move to a
@@ -162,7 +162,8 @@ not-allowed state for signed-out or non-moderator viewers.
 
 Featured approval has two layers:
 
-- `moderateReviewFn` checks `isFeaturedEligible` before recording `approve-featured`.
+- `moderateReview` checks `isFeaturedEligible` while holding the review lock before recording
+  `approve-featured`. An authored edit clears featured approval.
 - `selectFeaturedReview` re-checks eligibility and chooses the strongest Wilson score
   among eligible reviews at render time.
 
@@ -186,6 +187,7 @@ Featured approval has two layers:
 - `buildPlaceHead` emits canonical, Open Graph, Twitter card and JSON-LD. JSON-LD omits
   aggregate ratings and reviews when none are published.
 - `/sitemap.xml` lists `/explore` and places with published reviews.
+- A missing place slug can redirect to an existing place via `redirects`.
 - `/robots.txt` disallows `/moderation` and advertises the sitemap.
 - `PUBLIC_BASE_URL` controls absolute canonical and sitemap URLs.
 
@@ -199,13 +201,8 @@ addresses without creating reviews or claims.
 
 ## Deployment boundary
 
-The Vite/Nitro build currently targets Cloudflare Workers. `pg` requires TCP sockets and
-`node:crypto` scrypt requires a Node-compatible runtime, so the Worker artifact is not
-assumed to run. Local SSR and server functions are verified on Node through
-`bun run dev`. Before production, choose one:
-
-1. deploy the Nitro output to a Node host and keep `pg`; or
-2. move repositories to a Workers-compatible Postgres driver such as Neon HTTP and
-   replace scrypt with a Workers-compatible password/session strategy.
-
-The rest of the application boundary already isolates that decision in `src/backend/`.
+Vercel uses the Nitro `vercel` preset to run TanStack Start on Node.js. The existing
+`pg` pool connects to Neon's pooled endpoint and uses Vercel's `attachDatabasePool`
+on Fluid Compute. Votes and moderation continue to use ordinary PostgreSQL transactions.
+Run migrations separately over a direct Neon connection. Local development still uses
+Podman/PostGIS, and `bun run build` retains the Lovable build target.

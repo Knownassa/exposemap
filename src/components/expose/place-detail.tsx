@@ -30,9 +30,11 @@ import { MapView } from "./map-view";
 import { ReportDialog } from "./report-dialog";
 import { CorrectionDialog } from "./correction-dialog";
 import { useAuth } from "./auth-context";
+import { useLiveReviews } from "./use-live-reviews";
 import type { Place, Review, ReviewStatus, Viewer } from "@/domain/types";
 import type { ReviewSort } from "@/domain/reviews";
 import { sortReviews } from "@/domain/reviews";
+import { calculateReputationStats, classifyReputation, REPUTATION_TOKENS } from "@/domain/reputation";
 import { deleteReviewFn, voteFn } from "@/api/reviews";
 
 export interface PlacePageData {
@@ -55,6 +57,7 @@ export function PlaceDetail({ data }: { data: PlacePageData }) {
   const router = useRouter();
   const { viewer, openAuth, isModerator } = useAuth();
   const place = data.place;
+  useLiveReviews(place.id);
   const [reviews, setReviews] = useState(data.reviews);
   const [writing, setWriting] = useState(false);
   const [editingReview, setEditingReview] = useState<Review | null>(null);
@@ -129,6 +132,12 @@ export function PlaceDetail({ data }: { data: PlacePageData }) {
     await router.invalidate();
   }
 
+  const reputationStats = useMemo(() => calculateReputationStats(reviews), [reviews]);
+  const { classification: reputationClassification } = useMemo(
+    () => classifyReputation(place, { minReviewsForPlaceTheme: 5, excellentThreshold: 4.5, goodThreshold: 3.5, mixedThreshold: 2.5, poorThreshold: 2.0, veryPoorThreshold: 1.0 }),
+    [place],
+  );
+  const reputationTokens = REPUTATION_TOKENS[reputationClassification];
   const ratingCount = reviews.length;
   const average =
     ratingCount > 0 ? reviews.reduce((sum, review) => sum + review.rating, 0) / ratingCount : null;
@@ -143,8 +152,8 @@ export function PlaceDetail({ data }: { data: PlacePageData }) {
         </Link>
         <div className="detail-layout">
           <section>
-            <div className="place-heading">
-              <div className="eyebrow">
+            <div className="place-heading" style={{ borderColor: reputationTokens.accent }}>
+              <div className="eyebrow" style={{ color: reputationTokens.accent }}>
                 {place.categoryLabel}
                 {place.source.provider === "openstreetmap" ? " · OpenStreetMap import" : ""}
               </div>
@@ -156,8 +165,10 @@ export function PlaceDetail({ data }: { data: PlacePageData }) {
               <div className="rating-line">
                 {average !== null ? (
                   <>
-                    <Star />
-                    <strong className="text-xl">{average.toFixed(1)}</strong>
+                    <Star style={{ color: reputationTokens.accent, fill: reputationTokens.accent }} />
+                    <strong className="text-xl" style={{ color: reputationTokens.accent }}>
+                      {average.toFixed(1)}
+                    </strong>
                     <span className="rating-count">
                       out of 5 · {ratingCount} published {ratingCount === 1 ? "review" : "reviews"}
                     </span>
@@ -180,6 +191,51 @@ export function PlaceDetail({ data }: { data: PlacePageData }) {
                   </Button>
                 )}
               </div>
+            </div>
+
+            <div className="reputation-summary mt-4" style={{ backgroundColor: reputationTokens.tintedSurface, borderColor: reputationTokens.accent, borderWidth: "1px", borderStyle: "solid", borderRadius: "16px", padding: "16px" }}>
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium" style={{ color: reputationTokens.accent }}>
+                    {reputationClassification === "insufficient"
+                      ? "Limited feedback"
+                      : reputationClassification.charAt(0).toUpperCase() + reputationClassification.slice(1)}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {reputationStats.totalReviews > 0
+                      ? `${reputationStats.positivePercentage.toFixed(0)}% positive · ${reputationStats.mixedPercentage.toFixed(0)}% mixed · ${reputationStats.negativePercentage.toFixed(0)}% negative`
+                      : "No published reviews yet"}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-2xl font-bold" style={{ color: reputationTokens.accent }}>
+                    {average !== null ? average.toFixed(1) : "—"}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {ratingCount} review{ratingCount !== 1 ? "s" : ""}
+                  </p>
+                </div>
+              </div>
+              {reputationStats.totalReviews > 0 && (
+                <div className="mt-3 space-y-1">
+                  {[5, 4, 3, 2, 1].map((star) => {
+                    const count = reputationStats.ratingDistribution[star] ?? 0;
+                    const pct = reputationStats.totalReviews > 0 ? (count / reputationStats.totalReviews) * 100 : 0;
+                    return (
+                      <div key={star} className="flex items-center gap-2 text-xs">
+                        <span className="w-3">{star}</span>
+                        <div className="flex-1 h-1.5 rounded-full bg-secondary overflow-hidden">
+                          <div
+                            className="h-full rounded-full"
+                            style={{ width: `${pct}%`, backgroundColor: reputationTokens.accent }}
+                          />
+                        </div>
+                        <span className="w-8 text-right text-muted-foreground">{count}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {data.pendingReview && (

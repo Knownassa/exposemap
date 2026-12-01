@@ -25,8 +25,31 @@ export const signUpFn = createServerFn({ method: "POST" })
       return { ok: false as const, message: "Too many sign-up attempts. Try again later." };
     }
     try {
-      const viewer = await users.createUser(data.email, data.password);
-      await startUserSession(viewer.id);
+      const { getManagedAuth } = await import("@/backend/neon-auth");
+      const managed = getManagedAuth();
+      let viewer;
+      if (managed) {
+        const result = await managed.signUp.email({
+          email: data.email,
+          password: data.password,
+          name: data.displayName || "ExposeMap member",
+        });
+        if (result.error || !result.data?.user) {
+          return { ok: false as const, message: "Could not create the account. Try again." };
+        }
+        if (!result.data.token) {
+          return {
+            ok: false as const,
+            message: "Check your email to verify your account, then sign in.",
+          };
+        }
+        viewer = await users.syncManagedViewer(result.data.user);
+        const { endCurrentSession } = await import("@/backend/auth");
+        await endCurrentSession();
+      } else {
+        viewer = await users.createUser(data.email, data.password);
+        await startUserSession(viewer.id);
+      }
       await users.recordAudit({
         actorUserId: viewer.id,
         action: "auth.sign-up",
@@ -62,11 +85,22 @@ export const signInFn = createServerFn({ method: "POST" })
       return { ok: false as const, message: "Too many sign-in attempts. Try again later." };
     }
     try {
-      const viewer = await users.authenticateUser(data.email, data.password);
+      let viewer = await users.authenticateUser(data.email, data.password);
+      if (viewer) {
+        await startUserSession(viewer.id);
+      } else {
+        const { getManagedAuth } = await import("@/backend/neon-auth");
+        const managed = getManagedAuth();
+        const result = await managed?.signIn.email(data);
+        if (result?.data?.user && !result.error) {
+          viewer = await users.syncManagedViewer(result.data.user);
+          const { endCurrentSession } = await import("@/backend/auth");
+          await endCurrentSession();
+        }
+      }
       if (!viewer) {
         return { ok: false as const, message: "Email or password is incorrect." };
       }
-      await startUserSession(viewer.id);
       await users.recordAudit({
         actorUserId: viewer.id,
         action: "auth.sign-in",
@@ -81,7 +115,8 @@ export const signInFn = createServerFn({ method: "POST" })
   });
 
 export const signOutFn = createServerFn({ method: "POST" }).handler(async () => {
-  const { endCurrentSession } = await import("@/backend/auth");
+  const { endCurrentSession, getManagedSessionAuth } = await import("@/backend/auth");
+  await getManagedSessionAuth()?.signOut();
   await endCurrentSession();
   return { ok: true as const, data: { signedOut: true } };
 });
@@ -89,12 +124,15 @@ export const signOutFn = createServerFn({ method: "POST" }).handler(async () => 
 export const deleteAccountFn = createServerFn({ method: "POST" })
   .validator(signInSchema)
   .handler(async ({ data }) => {
-    const [{ endCurrentSession, getCurrentViewer }, users, { consumeRateLimit }] =
-      await Promise.all([
-        import("@/backend/auth"),
-        import("@/backend/repositories/users"),
-        import("@/backend/rate-limit"),
-      ]);
+    const [
+      { endCurrentSession, getCurrentViewer, getManagedSessionAuth },
+      users,
+      { consumeRateLimit },
+    ] = await Promise.all([
+      import("@/backend/auth"),
+      import("@/backend/repositories/users"),
+      import("@/backend/rate-limit"),
+    ]);
     const current = await getCurrentViewer();
     if (!current) return { ok: false as const, message: "Sign in to delete your account." };
     const limit = await consumeRateLimit({
@@ -106,17 +144,28 @@ export const deleteAccountFn = createServerFn({ method: "POST" })
     if (!limit.allowed) {
       return { ok: false as const, message: "Too many attempts. Try again later." };
     }
+    const managed = getManagedSessionAuth();
+    const session = await managed?.getSession();
+    const managedViewer = session?.data?.user
+      ? await users.findManagedViewer(session.data.user.id)
+      : null;
+    if (managed && managedViewer?.id === current.id && current.email === data.email) {
+      const result = await managed.deleteUser({ password: data.password });
+      if (result.error || result.data?.message !== "User deleted") {
+        return {
+          ok: false as const,
+          message: "Neon Auth did not confirm deletion. Check your credentials or contact support.",
+        };
+      }
+      await users.deleteUser(current.id);
+      await endCurrentSession();
+      return { ok: true as const, data: { deleted: true } };
+    }
     const viewer = await users.authenticateUser(data.email, data.password);
     if (!viewer) return { ok: false as const, message: "Email or password is incorrect." };
     if (viewer.id !== current.id) {
       return { ok: false as const, message: "Enter the credentials for the signed-in account." };
     }
-    await users.recordAudit({
-      actorUserId: null,
-      action: "account.delete",
-      targetType: "user",
-      targetId: viewer.id,
-    });
     await users.deleteUser(viewer.id);
     await endCurrentSession();
     return { ok: true as const, data: { deleted: true } };

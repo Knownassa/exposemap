@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 
+import { DomainError } from "@/domain/errors";
 import {
   correctionModerationSchema,
   missingPlaceModerationSchema,
@@ -26,7 +27,11 @@ function authMessage(error: unknown): string | null {
 }
 
 function messageFor(error: unknown, fallback: string): string {
-  return authMessage(error) ?? (error instanceof Error && error.message ? error.message : fallback);
+  if (error instanceof DomainError) return error.message;
+  const message = authMessage(error);
+  if (message) return message;
+  console.error(fallback, error);
+  return fallback;
 }
 
 export const createReviewFn = createServerFn({ method: "POST" })
@@ -191,50 +196,13 @@ export const loadModerationQueueFn = createServerFn({ method: "GET" }).handler(a
 export const moderateReviewFn = createServerFn({ method: "POST" })
   .validator(moderationReviewSchema)
   .handler(async ({ data }) => {
-    const [{ requireModerator }, reviews, { isFeaturedEligible }, { query }] = await Promise.all([
+    const [{ requireModerator }, { moderateReview }] = await Promise.all([
       import("@/backend/auth"),
       import("@/backend/repositories/reviews"),
-      import("@/domain/reviews"),
-      import("@/backend/db"),
     ]);
     try {
       const moderator = await requireModerator();
-      if (data.action === "approve-featured") {
-        const policy = await reviews.getFeaturedPolicy();
-        const review = await query<{
-          status: string;
-          upvote_count: number;
-          downvote_count: number;
-          title: string;
-        }>(`select status, upvote_count, downvote_count, title from reviews where id = $1`, [
-          data.reviewId,
-        ]);
-        const row = review.rows[0];
-        if (!row) return { ok: false as const, message: "Review not found." };
-        if (row.status !== "published") {
-          return { ok: false as const, message: "Only published reviews can be featured." };
-        }
-        if (
-          !isFeaturedEligible(
-            {
-              status: "published",
-              upvotes: Number(row.upvote_count),
-              downvotes: Number(row.downvote_count),
-              title: row.title,
-              featuredApproved: true,
-            },
-            policy,
-          )
-        ) {
-          return {
-            ok: false as const,
-            message: `Featured headlines need at least ${policy.minUpvotes} upvotes and a ${Math.round(
-              policy.minRatio * 100,
-            )}% upvote ratio.`,
-          };
-        }
-      }
-      await reviews.moderateReview({
+      await moderateReview({
         moderatorId: moderator.id,
         reviewId: data.reviewId,
         action: data.action,

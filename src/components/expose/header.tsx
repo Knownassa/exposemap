@@ -1,5 +1,13 @@
 import { Link } from "@tanstack/react-router";
-import { Compass, LogIn, PencilLine, Search, ShieldCheck, UserRound, X } from "lucide-react";
+import {
+  Compass,
+  LogIn,
+  PencilLine,
+  Search,
+  ShieldCheck,
+  UserRound,
+  X,
+} from "lucide-react";
 
 import { Brand } from "./brand";
 import { Button } from "@/components/ui/button";
@@ -46,37 +54,29 @@ export function Header({
           </form>
         ) : (
           <Button variant="outline" asChild className="header-search-link">
-            <Link to="/explore">
-              <Search />
-              Search places
-            </Link>
+            <Link to="/explore">Search places</Link>
           </Button>
         )}
         <nav className="header-actions" aria-label="Main navigation">
           <Link to="/explore" className="explore-link">
-            <Compass size={17} />
-            Explore
+            <Compass size={17} />Explore
           </Link>
           {isModerator && (
             <Link to="/moderation" className="explore-link">
-              <ShieldCheck size={17} />
-              Moderation
+              <ShieldCheck size={17} />Moderation
             </Link>
           )}
           {viewer ? (
             <Button variant="outline" onClick={openAccount}>
-              <UserRound />
-              Account
+              <UserRound />Account
             </Button>
           ) : (
             <Button variant="outline" onClick={() => openAuth("sign-in")}>
-              <LogIn />
-              Sign in
+              <LogIn />Sign in
             </Button>
           )}
           <Button onClick={onWrite}>
-            <PencilLine />
-            Write a review
+            <PencilLine />Write a review
           </Button>
         </nav>
       </header>

@@ -36,8 +36,8 @@ postgres://exposemap:exposemap@127.0.0.1:55432/exposemap
 postgres://exposemap:exposemap@127.0.0.1:55432/exposemap_test
 ```
 
-Run reset, migrate, seed and test-migrate after changing an applied migration. Reset is
-destructive and local-only.
+Add a new migration for changes to an applied schema. Reset is destructive and only
+appropriate for disposable local data.
 
 ## Schema expectations
 
@@ -80,7 +80,7 @@ repository and keep the database guarantee.
 
 - `ECONNRESET` right after `db:up`: the host probe may have raced the init server; rerun
   `bun run db:up`.
-- Migration checksum error: `bun run db:reset && bun run db:migrate && bun run db:seed`.
+- Migration checksum error: restore the applied migration and add a numbered migration.
 - Test file skipped: start the database and run `bun run db:test:migrate`.
 - `PostgreSQL pool error`: idle connection was dropped; the pool logs instead of crashing.
   Restart the dev server if it cannot recover.

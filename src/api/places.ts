@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
 
 import { searchSchema, slugSchema } from "@/domain/validation";
 
@@ -23,5 +24,18 @@ export const getPlacePageFn = createServerFn({ method: "GET" })
   .validator(slugSchema)
   .handler(async ({ data }) => {
     const { loadPlacePage } = await import("@/backend/queries");
-    return loadPlacePage(data.slug);
+    const page = await loadPlacePage(data.slug);
+    if (page) return page;
+    const { getPlaceRedirect } = await import("@/backend/repositories/places");
+    const redirect = await getPlaceRedirect(data.slug);
+    return redirect ? { redirect } : null;
+  });
+
+export const getLiveReviewQueryFn = createServerFn({ method: "GET" })
+  .validator(z.string().uuid())
+  .handler(async ({ data }) => {
+    const { setResponseHeader } = await import("@tanstack/react-start/server");
+    const { sealPublicReviewChanges } = await import("@/backend/realtime");
+    setResponseHeader("Cache-Control", "private, no-store");
+    return sealPublicReviewChanges(data);
   });

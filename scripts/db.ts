@@ -87,7 +87,7 @@ function up() {
       "-e",
       `POSTGRES_DB=${DATABASE}`,
       "-p",
-      `${PORT}:5432`,
+      `127.0.0.1:${PORT}:5432`,
       "-v",
       `${VOLUME}:/var/lib/postgresql/data`,
       IMAGE,
@@ -96,8 +96,8 @@ function up() {
     run("podman", ["start", CONTAINER]);
   }
   waitForDatabase();
-  ensureTestDatabase();
   waitForHostPort();
+  ensureTestDatabase();
   console.log(`PostgreSQL/PostGIS ready at 127.0.0.1:${PORT} (${DATABASE}, ${TEST_DATABASE}).`);
 }
 

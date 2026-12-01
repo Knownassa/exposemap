@@ -23,6 +23,11 @@ export const Route = createFileRoute("/explore")({
 function ExploreRoute() {
   const data = Route.useLoaderData();
   return (
-    <Explore initialPlaces={data.places} categories={data.categories} coverage={data.coverage} />
+    <Explore
+      initialPlaces={data.places}
+      categories={data.categories}
+      coverage={data.coverage}
+      hasOsmExport={data.hasOsmExport}
+    />
   );
 }

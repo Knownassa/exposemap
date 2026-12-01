@@ -1,14 +1,24 @@
-import { createFileRoute, notFound } from "@tanstack/react-router";
+import { createFileRoute, notFound, redirect } from "@tanstack/react-router";
 
 import { PlaceDetail } from "@/components/expose/place-detail";
 import { buildPageHead, buildPlaceHead } from "@/domain/metadata";
 import { publicBaseUrl } from "@/lib/base-url";
 import { getPlacePageFn } from "@/api/places";
+import { slugSchema } from "@/domain/validation";
 
 export const Route = createFileRoute("/places/$slug")({
   loader: async ({ params }) => {
-    const data = await getPlacePageFn({ data: { slug: params.slug } });
+    const slug = slugSchema.safeParse(params);
+    if (!slug.success) throw notFound();
+    const data = await getPlacePageFn({ data: slug.data });
     if (!data) throw notFound();
+    if ("redirect" in data) {
+      throw redirect({
+        to: "/places/$slug",
+        params: { slug: data.redirect.slug },
+        statusCode: data.redirect.status_code,
+      });
+    }
     return data;
   },
   head: ({ loaderData, params }) => {

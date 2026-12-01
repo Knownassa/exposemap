@@ -1,3 +1,4 @@
+import { attachDatabasePool } from "@vercel/functions";
 import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
 
 import { serverEnv } from "./env";
@@ -8,12 +9,14 @@ const globalForDatabase = globalThis as typeof globalThis & {
 
 export function getPool(): Pool {
   if (!globalForDatabase.__exposemapPool) {
+    const onVercel = process.env["VERCEL"] === "1";
     const pool = new Pool({
       connectionString: serverEnv.databaseUrl,
       max: 10,
-      idleTimeoutMillis: 30_000,
+      idleTimeoutMillis: onVercel ? 5_000 : 30_000,
       connectionTimeoutMillis: 5_000,
     });
+    if (onVercel) attachDatabasePool(pool);
     // Idle clients can be terminated by a restart or network change. Log the
     // event so the process keeps serving instead of crashing on an EventEmitter.
     pool.on("error", (error) => {

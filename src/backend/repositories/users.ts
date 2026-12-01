@@ -9,7 +9,8 @@ interface UserRow {
   email: string;
   role: Viewer["role"];
   display_name: string | null;
-  password_hash?: string;
+  password_hash?: string | null;
+  neon_auth_user_id?: string | null;
 }
 
 function mapViewer(row: UserRow): Viewer {
@@ -37,6 +38,25 @@ export async function createUser(email: string, password: string): Promise<Viewe
      values ($1, $2)
      returning id, email, role, display_name`,
     [normalized, passwordHash],
+  );
+  return mapViewer(result.rows[0]!);
+}
+
+export async function findManagedViewer(subject: string): Promise<Viewer | null> {
+  const result = await query<UserRow>(
+    "select id, email, role, display_name from users where neon_auth_user_id = $1",
+    [subject],
+  );
+  return result.rows[0] ? mapViewer(result.rows[0]) : null;
+}
+
+export async function syncManagedViewer(user: { id: string; email: string }): Promise<Viewer> {
+  const result = await query<UserRow>(
+    `insert into users (email, neon_auth_user_id)
+     values ($1, $2)
+     on conflict (neon_auth_user_id) do update set email = excluded.email
+     returning id, email, role, display_name`,
+    [normalizeEmail(user.email), user.id],
   );
   return mapViewer(result.rows[0]!);
 }
@@ -91,7 +111,7 @@ export async function resolveSessionToken(token: string): Promise<Viewer | null>
   if (!row) return null;
   const lastSeen = new Date(row.last_seen_at).getTime();
   if (Date.now() - lastSeen > 60 * 60 * 1000) {
-    void query("update sessions set last_seen_at = now() where id = $1", [row.session_id]);
+    await query("update sessions set last_seen_at = now() where id = $1", [row.session_id]);
   }
   return mapViewer(row);
 }
@@ -104,9 +124,18 @@ export async function revokeAllSessions(userId: string): Promise<void> {
   await query("delete from sessions where user_id = $1", [userId]);
 }
 
-/** Deleting the user cascades to sessions, reviews, votes and reports. */
+/** Deleting the user cascades to sessions, reviews and votes. */
 export async function deleteUser(userId: string): Promise<void> {
-  await query("delete from users where id = $1", [userId]);
+  await withTransaction(async (client) => {
+    const result = await client.query("delete from users where id = $1", [userId]);
+    if (result.rowCount) {
+      await client.query(
+        `insert into audit_log (action, target_type, target_id)
+         values ('account.delete', 'user', $1)`,
+        [userId],
+      );
+    }
+  });
 }
 
 export async function countUsers(): Promise<number> {

@@ -152,6 +152,9 @@ export function todayIso(): string {
 }
 
 export function validateExperienceDate(value: string): boolean {
-  if (value > todayIso()) return false;
-  return value >= "1900-01-01";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value < "1900-01-01" || value > todayIso()) {
+    return false;
+  }
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().startsWith(value);
 }

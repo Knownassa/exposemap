@@ -33,7 +33,7 @@ export function buildPageHead(input: PageHeadInput) {
           scripts: [
             {
               type: "application/ld+json",
-              children: JSON.stringify(input.structuredData),
+              children: JSON.stringify(input.structuredData).replace(/</g, "\\u003c"),
             },
           ],
         }
@@ -121,7 +121,7 @@ export function buildPlaceHead(input: {
     scripts: [
       {
         type: "application/ld+json",
-        children: JSON.stringify(structuredData),
+        children: JSON.stringify(structuredData).replace(/</g, "\\u003c"),
       },
     ],
   };
