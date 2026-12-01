@@ -31,6 +31,11 @@ export const getPlacePageFn = createServerFn({ method: "GET" })
     return redirect ? { redirect } : null;
   });
 
+export const getProviderAvailabilityFn = createServerFn({ method: "GET" }).handler(async () => {
+  const { getProviderAvailability } = await import("@/backend/geography/providers");
+  return getProviderAvailability();
+});
+
 export const getLiveReviewQueryFn = createServerFn({ method: "GET" })
   .validator(z.string().uuid())
   .handler(async ({ data }) => {

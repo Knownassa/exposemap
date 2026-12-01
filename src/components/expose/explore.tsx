@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronUp,
   Compass,
+  ExternalLink,
   MapPin,
   PanelLeftOpen,
   Search,
@@ -19,6 +20,7 @@ import { MarkerIcon } from "./marker-icon";
 import { classifyPlaceReputation, REPUTATION_TOKENS } from "@/domain/reputation";
 import type { Category, CategoryId, MapBounds, Place } from "@/domain/types";
 import { searchPlacesFn } from "@/api/places";
+import { googleMapsSearchUrl } from "@/lib/external-search";
 
 interface Coverage {
   placeCount: number;
@@ -380,6 +382,16 @@ export function Explore({ initialPlaces, categories, coverage }: Props) {
                           {place.categoryLabel}
                           {place.locality ? ` · ${place.locality}` : ""}
                         </p>
+                        <a
+                          href={googleMapsSearchUrl(place.name + " " + (place.locality ?? ""))}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="result-open"
+                          aria-label={`Open ${place.name} on Google Maps`}
+                        >
+                          <ExternalLink aria-hidden="true" />
+                          Google Maps
+                        </a>
                       </div>
                     </div>
                     <div className="result-foot">
@@ -407,11 +419,24 @@ export function Explore({ initialPlaces, categories, coverage }: Props) {
                 <h2>No matching places</h2>
                 <p>
                   Try another name, address, category or location. Coverage is currently limited to
-                  imported OpenStreetMap records.
+                  imported OpenStreetMap records. You can also search the wider web for this place.
                 </p>
-                <button type="button" className="btn btn-sm" onClick={reset}>
-                  Clear filters
-                </button>
+                <div
+                  style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}
+                >
+                  <button type="button" className="btn btn-sm" onClick={reset}>
+                    Clear filters
+                  </button>
+                  <a
+                    href={googleMapsSearchUrl(query || "")}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-sm btn-ghost"
+                  >
+                    <ExternalLink aria-hidden="true" />
+                    Search on Google Maps
+                  </a>
+                </div>
               </div>
             )}
           </div>

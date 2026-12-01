@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowUp,
   ArrowUpRight,
+  ExternalLink,
   Flag,
   MapPin,
   PencilLine,
@@ -37,7 +38,10 @@ import type { Place, Review, ReviewStatus, Viewer } from "@/domain/types";
 import type { ReviewSort } from "@/domain/reviews";
 import { sortReviews } from "@/domain/reviews";
 import { calculateReputationStats, classifyReputationStats } from "@/domain/reputation";
+import { googleMapsPlaceUrl } from "@/lib/external-search";
 import { deleteReviewFn, voteFn } from "@/api/reviews";
+import { calculateReputationTimeline } from "@/domain/reputation";
+import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 export interface PlacePageData {
   place: Place;
@@ -167,6 +171,7 @@ export function PlaceDetail({ data }: { data: PlacePageData }) {
 
   const stats = useMemo(() => calculateReputationStats(reviews), [reviews]);
   const { classification, tokens } = useMemo(() => classifyReputationStats(stats), [stats]);
+  const timeline = useMemo(() => calculateReputationTimeline(reviews), [reviews]);
   const ratingCount = stats.totalReviews;
   const average = stats.averageRating;
 
@@ -249,6 +254,15 @@ export function PlaceDetail({ data }: { data: PlacePageData }) {
                   <MapPin aria-hidden="true" />
                   View on map
                 </a>
+                <a
+                  href={googleMapsPlaceUrl(place.name, place.address ?? place.locality)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-ghost"
+                >
+                  <ExternalLink aria-hidden="true" />
+                  Google Maps
+                </a>
                 {isModerator && (
                   <Link to="/moderation" className="btn btn-ghost">
                     <ShieldCheck aria-hidden="true" />
@@ -290,6 +304,36 @@ export function PlaceDetail({ data }: { data: PlacePageData }) {
                       );
                     })}
                   </div>
+
+                  {timeline.length > 1 && (
+                    <div className="rep-timeline" aria-label="Reputation over time">
+                      <p className="subtle-label" style={{ marginBottom: 6 }}>
+                        Reputation over time
+                      </p>
+                      <div style={{ width: "100%", height: 120 }}>
+                        <ResponsiveContainer>
+                          <LineChart
+                            data={timeline}
+                            margin={{ top: 4, right: 4, bottom: 4, left: 4 }}
+                          >
+                            <XAxis dataKey="date" hide />
+                            <YAxis domain={[1, 5]} hide />
+                            <Tooltip
+                              formatter={(value: number) => value.toFixed(2)}
+                              labelFormatter={(label: string) => label}
+                            />
+                            <Line
+                              type="monotone"
+                              dataKey="average"
+                              stroke="var(--rep-accent)"
+                              strokeWidth={2}
+                              dot={{ r: 2 }}
+                            />
+                          </LineChart>
+                        </ResponsiveContainer>
+                      </div>
+                    </div>
+                  )}
 
                   <div className="rep-share">
                     <div className="rep-share-bar" aria-hidden="true">
@@ -609,6 +653,17 @@ export function PlaceDetail({ data }: { data: PlacePageData }) {
                   <PencilLine aria-hidden="true" />
                   Suggest a correction
                 </button>
+                {place.source.provider === "openstreetmap" && place.source.externalId && (
+                  <a
+                    href={`https://www.openstreetmap.org/${place.source.externalId}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-sm btn-ghost"
+                  >
+                    <ExternalLink aria-hidden="true" />
+                    View on OpenStreetMap
+                  </a>
+                )}
               </div>
             </section>
           </div>

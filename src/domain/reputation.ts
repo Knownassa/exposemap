@@ -230,6 +230,45 @@ export function getReputationLabel(
   } (${stats.averageRating?.toFixed(1) ?? "N/A"})`;
 }
 
+/** A single point on a place's reputation timeline */
+export interface ReputationTimelinePoint {
+  /** ISO date (YYYY-MM-DD) when this review was published */
+  date: string;
+  /** Cumulative average rating after this review */
+  average: number;
+  /** Cumulative published review count after this review */
+  count: number;
+}
+
+/**
+ * Build a chronological reputation timeline from published reviews.
+ * Each point reflects the cumulative average after that review was published.
+ * Points are sorted by publication date (then by review id for stability).
+ */
+export function calculateReputationTimeline(reviews: Review[]): ReputationTimelinePoint[] {
+  const published = reviews
+    .filter((review) => review.status === "published")
+    .slice()
+    .sort((a, b) => {
+      const dateCompare = a.publishedAt.localeCompare(b.publishedAt);
+      if (dateCompare !== 0) return dateCompare;
+      return a.id.localeCompare(b.id);
+    });
+
+  const points: ReputationTimelinePoint[] = [];
+  let sum = 0;
+  for (let i = 0; i < published.length; i++) {
+    const review = published[i]!;
+    sum += review.rating;
+    points.push({
+      date: review.publishedAt.slice(0, 10),
+      average: sum / (i + 1),
+      count: i + 1,
+    });
+  }
+  return points;
+}
+
 /** Get the reputation subtitle/text */
 export function getReputationSubtitle(
   classification: ReputationClassification,

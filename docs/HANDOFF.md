@@ -63,3 +63,30 @@ transient until the user selects one. Do not create a canonical place without a
 transactional identity check. Never fabricate facts or reviews. Ensure all remote
 requests have timeout, budget and privacy controls. Keep anonymous public browsing,
 authenticated anonymous authorship, existing review IDs and URL redirects intact.
+
+## Update 2026-12-01 (Freebuff)
+
+- Added keyless Google Maps external search links in Explore results and place pages.
+- Added `src/lib/external-search.ts` with Google Maps/Search URL builders (client-safe, no credentials).
+- Added `src/domain/geography.ts` provider capability types (no external calls).
+- Improved informational pages (About, Ranking, Guidelines, Privacy) editorial layout.
+- Verification: tsc clean, 47 tests pass, build succeeds, targeted eslint clean.
+
+## Update 2026-12-01 (Freebuff, pass 2)
+
+- Added server-only provider availability registry (`src/backend/geography/providers.ts`).
+- Added `getProviderAvailabilityFn` server function in `src/api/places.ts`.
+- Added `src/test/external-search.test.ts` (6 tests) for keyless Google Maps/Search URL builders.
+- Verification: tsc clean, 53 tests pass, build succeeds.
+
+## Update 2026-12-01 (Freebuff, pass 3)
+
+- Added `calculateReputationTimeline` to `src/domain/reputation.ts` with `ReputationTimelinePoint` type.
+- Added reputation-over-time LineChart to place detail page (recharts).
+- Added `src/test/reputation-timeline.test.ts` (3 tests).
+- Verification: tsc clean, 56 tests pass, build succeeds.
+
+## Update 2026-12-01 (Freebuff, pass 4)
+
+- Added OpenStreetMap source link ("View on OpenStreetMap") to place detail About section.
+- Verification: tsc clean, build succeeds.
