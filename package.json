@@ -27,7 +27,8 @@
   },
   "overrides": {
     "rolldown": "1.2.1",
-    "shell-quote": ">=1.11.0"
+    "shell-quote": ">=1.11.0",
+    "cross-spawn": "7.1.0"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1179.0",
