@@ -2,6 +2,7 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 
 import { buildPageHead } from "@/domain/metadata";
 import { publicBaseUrl } from "@/lib/base-url";
+import { Header } from "@/components/expose/header";
 
 export const Route = createFileRoute("/guidelines")({
   head: () =>
@@ -16,7 +17,9 @@ export const Route = createFileRoute("/guidelines")({
 
 function GuidelinesPage() {
   return (
-    <main className="mx-auto max-w-3xl px-4 py-10">
+    <>
+      <Header />
+      <main className="document-page">
       <nav aria-label="Breadcrumb" className="text-xs text-muted-foreground">
         <Link to="/explore" className="hover:text-foreground">
           Explore
@@ -73,6 +76,7 @@ function GuidelinesPage() {
           Privacy
         </Link>
       </nav>
-    </main>
+      </main>
+    </>
   );
 }

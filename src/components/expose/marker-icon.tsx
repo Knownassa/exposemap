@@ -86,25 +86,25 @@ export interface MarkerTone {
 
 export const MARKER_TONES: Record<"default" | "selected" | "muted", MarkerTone> = {
   default: {
-    pin: "#24272d",
-    pinStroke: "#424852",
-    disc: "#14161a",
-    glyph: "#c9f36a",
-    highlight: "#4b525c",
+    pin: "#ffffff",
+    pinStroke: "#176b52",
+    disc: "#eaf2ed",
+    glyph: "#176b52",
+    highlight: "#ffffff",
   },
   selected: {
-    pin: "#c9f36a",
-    pinStroke: "#dfffa0",
-    disc: "#141b0a",
-    glyph: "#c9f36a",
-    highlight: "#eaffb5",
+    pin: "#176b52",
+    pinStroke: "#0f503f",
+    disc: "#ffffff",
+    glyph: "#176b52",
+    highlight: "#b8d7c9",
   },
   muted: {
-    pin: "#1d2025",
-    pinStroke: "#363b43",
-    disc: "#14161a",
-    glyph: "#8b929c",
-    highlight: "#3d434c",
+    pin: "#ecefeb",
+    pinStroke: "#c5cec7",
+    disc: "#f7f7f3",
+    glyph: "#6b786f",
+    highlight: "#ffffff",
   },
 };
 
@@ -115,9 +115,9 @@ export function markerToneFor(options: {
   if (options.selected) return MARKER_TONES.selected;
   if (options.accent) {
     return {
-      pin: "#24272d",
+      pin: "#ffffff",
       pinStroke: options.accent,
-      disc: "#14161a",
+      disc: "#f7f7f3",
       glyph: options.accent,
       highlight: options.accent,
     };

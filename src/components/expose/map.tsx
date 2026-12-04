@@ -3,7 +3,6 @@ import type {
   GeoJSONSource,
   Map as MapInstance,
   MapLayerMouseEvent,
-  StyleSpecification,
 } from "maplibre-gl";
 import type { CategoryId, Place } from "@/domain/types";
 import { Button } from "@/components/ui/button";
@@ -30,87 +29,7 @@ const USER_SOURCE_ID = "exposemap-user";
 const USER_LAYER = "exposemap-user-position";
 const SELECTED_LAYER = "exposemap-selected";
 const DEFAULT_CENTER: [number, number] = [0, 20];
-const MAP_STYLE = "https://tiles.openfreemap.org/styles/dark";
-
-interface StyleLayerDoc {
-  id?: string;
-  type?: string;
-  paint?: Record<string, unknown>;
-  layout?: Record<string, unknown>;
-}
-interface StyleDoc {
-  layers?: StyleLayerDoc[];
-  [key: string]: unknown;
-}
-
-/**
- * Build the Night Atlas basemap from OpenFreeMap's dark style. The upstream
- * style is almost black; ExposeMap needs readable street hierarchy, muted
- * water/parks and legible labels so the map remains useful under the overlay
- * chrome. Colours are adjusted selectively instead of overlaying filters.
- */
-let nightAtlasStylePromise: Promise<string | StyleSpecification> | null = null;
-async function loadNightAtlasStyle(): Promise<string | StyleSpecification> {
-  if (nightAtlasStylePromise) return nightAtlasStylePromise;
-  nightAtlasStylePromise = (async () => {
-    try {
-      const response = await fetch(MAP_STYLE);
-      if (!response.ok) return MAP_STYLE;
-      const doc = (await response.json()) as StyleDoc;
-      for (const layer of doc.layers ?? []) {
-        const id = String(layer.id ?? "").toLowerCase();
-        const type = String(layer.type ?? "");
-        if (type === "background") {
-          layer.paint = { ...layer.paint, "background-color": "#14161a" };
-          continue;
-        }
-        if (type === "water") {
-          layer.paint = { ...layer.paint, "fill-color": "#182430" };
-          continue;
-        }
-        if (type === "fill") {
-          if (/water|ocean|sea|lake|river/.test(id)) {
-            layer.paint = { ...layer.paint, "fill-color": "#182430" };
-          } else if (/park|grass|wood|forest|garden|landcover|pitch|cemetery|nature/.test(id)) {
-            layer.paint = { ...layer.paint, "fill-color": "#1a2119" };
-          } else if (/building/.test(id)) {
-            layer.paint = {
-              ...layer.paint,
-              "fill-color": "#1e2228",
-              "fill-outline-color": "#272c33",
-            };
-          } else if (/landuse|residential|commercial|industrial|sand|ice/.test(id)) {
-            layer.paint = { ...layer.paint, "fill-color": "#171a1e" };
-          }
-          continue;
-        }
-        if (type === "line") {
-          let colour = "#2b3138";
-          if (/boundary/.test(id)) colour = "#2f353d";
-          else if (/motorway|trunk/.test(id)) colour = "#4d555f";
-          else if (/primary/.test(id)) colour = "#414952";
-          else if (/secondary/.test(id)) colour = "#373e46";
-          else if (/tertiary/.test(id)) colour = "#31373e";
-          else if (/rail|transit/.test(id)) colour = "#333a43";
-          layer.paint = { ...layer.paint, "line-color": colour };
-          continue;
-        }
-        if (type === "symbol") {
-          layer.paint = {
-            ...layer.paint,
-            "text-color": "#a7aeb8",
-            "text-halo-color": "#0e1012",
-            "text-halo-width": 1.3,
-          };
-        }
-      }
-      return doc as unknown as StyleSpecification;
-    } catch {
-      return MAP_STYLE;
-    }
-  })();
-  return nightAtlasStylePromise;
-}
+const MAP_STYLE = "https://tiles.openfreemap.org/styles/positron";
 
 function featureCollection(places: Place[]) {
   return {
@@ -140,10 +59,10 @@ function ensureUserLayer(instance: MapInstance): void {
     type: "circle",
     source: USER_SOURCE_ID,
     paint: {
-      "circle-color": "#c9f36a",
+      "circle-color": "#176b52",
       "circle-radius": 8,
       "circle-stroke-width": 2,
-      "circle-stroke-color": "#0e1012",
+      "circle-stroke-color": "#ffffff",
       "circle-opacity": 0.95,
     },
   });
@@ -164,10 +83,10 @@ function ensurePlaceLayers(instance: MapInstance, collections: Place[]): void {
     source: SOURCE_ID,
     filter: ["has", "point_count"],
     paint: {
-      "circle-color": "#24272d",
+      "circle-color": "#ffffff",
       "circle-radius": ["step", ["get", "point_count"], 17, 10, 21, 30, 26],
       "circle-stroke-width": 1.5,
-      "circle-stroke-color": "#c9f36a",
+      "circle-stroke-color": "#176b52",
       "circle-opacity": 0.96,
     },
   });
@@ -183,7 +102,7 @@ function ensurePlaceLayers(instance: MapInstance, collections: Place[]): void {
       "text-allow-overlap": true,
       "text-ignore-placement": true,
     },
-    paint: { "text-color": "#f4f5f2" },
+    paint: { "text-color": "#202722" },
   });
   instance.addLayer({
     id: POINT_LAYER,
@@ -194,8 +113,8 @@ function ensurePlaceLayers(instance: MapInstance, collections: Place[]): void {
       "circle-color": [
         "case",
         ["boolean", ["feature-state", "selected"], false],
-        "#c9f36a",
-        "#24272d",
+        "#176b52",
+        "#176b52",
       ],
       "circle-radius": [
         "case",
@@ -204,7 +123,7 @@ function ensurePlaceLayers(instance: MapInstance, collections: Place[]): void {
         7,
       ],
       "circle-stroke-width": 1.5,
-      "circle-stroke-color": "#c9f36a",
+      "circle-stroke-color": "#ffffff",
     },
   });
 }
@@ -245,17 +164,19 @@ export default function PlaceMap({
         const [lib, worker, style] = await Promise.all([
           import("maplibre-gl"),
           import("maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url"),
-          loadNightAtlasStyle(),
         ]);
         if (disposed || !container.current) return;
         lib.setWorkerUrl(worker.default);
         if (disposed || !container.current) return;
         const instance = new lib.Map({
           container: container.current,
-          style,
+          style: MAP_STYLE,
           center: DEFAULT_CENTER,
           zoom: 13.6,
-          attributionControl: { compact: true },
+          attributionControl: {
+            compact: true,
+            customAttribution: "© OpenStreetMap contributors · OpenFreeMap",
+          },
         });
         map.current = instance;
         instance.addControl(new lib.NavigationControl({ showCompass: false }), "bottom-right");

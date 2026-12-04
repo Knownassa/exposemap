@@ -5,7 +5,7 @@ import { Brand } from "./brand";
 import { useAuth } from "./auth-context";
 
 /** Floating Night Atlas navigation. Rendered over the map and on document pages. */
-export function Header({ onWrite }: { onWrite: () => void }) {
+export function Header({ onWrite }: { onWrite?: () => void }) {
   const { viewer, openAuth, openAccount, isModerator } = useAuth();
   return (
     <header className="topbar">
@@ -45,13 +45,23 @@ export function Header({ onWrite }: { onWrite: () => void }) {
               <span className="nav-label">Sign in</span>
             </button>
           )}
-          <button type="button" className="btn btn-accent btn-sm" onClick={onWrite}>
-            <PencilLine aria-hidden="true" />
-            <span className="nav-label">Write review</span>
-            <span aria-hidden="true" className="nav-compact-label">
-              Review
-            </span>
-          </button>
+          {onWrite ? (
+            <button type="button" className="btn btn-accent btn-sm" onClick={onWrite}>
+              <PencilLine aria-hidden="true" />
+              <span className="nav-label">Write review</span>
+              <span aria-hidden="true" className="nav-compact-label">
+                Review
+              </span>
+            </button>
+          ) : (
+            <Link to="/explore" className="btn btn-accent btn-sm">
+              <Compass aria-hidden="true" />
+              <span className="nav-label">Explore map</span>
+              <span aria-hidden="true" className="nav-compact-label">
+                Map
+              </span>
+            </Link>
+          )}
         </div>
       </nav>
     </header>
