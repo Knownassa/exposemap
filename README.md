@@ -130,3 +130,8 @@ initial migrations and preview verification. The hosted deployment is still pend
 Application code is part of the ExposeMap project. OpenStreetMap data remains subject to
 ODbL-1.0 and its attribution requirements; see `db/seed/places-bloomsbury.json` and the
 source attribution shown in the interface.
+
+
+## Contributing and licensing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines, [SECURITY.md](SECURITY.md) for private vulnerability reports, and [LICENSE](LICENSE) for the MIT license. Third-party materials are described in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
