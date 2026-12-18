@@ -38,3 +38,14 @@ dist-ssr
 .cache
 .playwright/
 .neon
+
+# Local secrets and database state
+.env.*
+!.env.example
+.local-pg/
+*.pass
+*.pem
+*.key
+*.p12
+*.dump
+*.sqlite*
