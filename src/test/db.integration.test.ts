@@ -14,6 +14,10 @@ try {
   available = false;
 }
 
+if (!available && process.env["CI"] === "true") {
+  throw new Error("Database integration tests require a reachable TEST_DATABASE_URL in CI.");
+}
+
 describe.skipIf(!available)("database schema and repositories", () => {
   const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
   let placeId = "";
