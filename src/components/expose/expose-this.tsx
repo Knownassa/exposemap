@@ -32,7 +32,9 @@ export function ExposeThis({ open, onOpenChange, places, onResolved }: Props) {
   const [resultMessage, setResultMessage] = useState("");
   const [resolvedSlug, setResolvedSlug] = useState<string | null>(null);
   const [existingMatches, setExistingMatches] = useState<Place[]>([]);
-  const [parsedLink, setParsedLink] = useState<ReturnType<typeof validateGoogleMapsShareUrl> | null>(null);
+  const [parsedLink, setParsedLink] = useState<ReturnType<
+    typeof validateGoogleMapsShareUrl
+  > | null>(null);
 
   function reset() {
     setStep("input");
@@ -125,7 +127,9 @@ export function ExposeThis({ open, onOpenChange, places, onResolved }: Props) {
       } else if (name) {
         setStep("confirm");
       } else {
-        setError("Could not extract enough information to create a profile. Try entering the organization name.");
+        setError(
+          "Could not extract enough information to create a profile. Try entering the organization name.",
+        );
         setStep("input");
       }
     } catch {
@@ -194,7 +198,13 @@ export function ExposeThis({ open, onOpenChange, places, onResolved }: Props) {
             organizationName: null,
             parentPlaceId: null,
             kind: "place",
-            source: { provider: "google-maps-reference", externalId: c.id, url: null, license: null, attribution: null },
+            source: {
+              provider: "google-maps-reference",
+              externalId: c.id,
+              url: null,
+              license: null,
+              attribution: null,
+            },
             verification: "community" as const,
             reviewCount: 0,
             averageRating: null,
@@ -264,7 +274,10 @@ export function ExposeThis({ open, onOpenChange, places, onResolved }: Props) {
                     <strong>Valid Google Maps link</strong>
                     {parsed.query && <span> · {parsed.query}</span>}
                     {parsed.latitude && parsed.longitude && (
-                      <span> · {parsed.latitude.toFixed(4)}, {parsed.longitude.toFixed(4)}</span>
+                      <span>
+                        {" "}
+                        · {parsed.latitude.toFixed(4)}, {parsed.longitude.toFixed(4)}
+                      </span>
                     )}
                   </>
                 ) : (

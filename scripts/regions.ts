@@ -28,6 +28,7 @@ export const REGIONS: Record<string, RegionConfig> = {
 
 export function getRegion(name: string): RegionConfig {
   const region = REGIONS[name];
-  if (!region) throw new Error(`Unknown region: ${name}. Available: ${Object.keys(REGIONS).join(", ")}`);
+  if (!region)
+    throw new Error(`Unknown region: ${name}. Available: ${Object.keys(REGIONS).join(", ")}`);
   return region;
 }
