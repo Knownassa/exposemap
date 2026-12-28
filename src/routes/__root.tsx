@@ -8,6 +8,7 @@ import {
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
+import { ClerkProvider } from "@clerk/tanstack-react-start";
 import { useEffect, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -15,7 +16,7 @@ import { AuthProvider } from "@/components/expose/auth-context";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
-import { getViewerFn } from "@/api/auth";
+import { getAuthModeFn, getViewerFn } from "@/api/auth";
 
 function NotFoundComponent() {
   return (
@@ -78,7 +79,10 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
 }
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
-  loader: () => getViewerFn(),
+  loader: async () => {
+    const [viewer, mode] = await Promise.all([getViewerFn(), getAuthModeFn()]);
+    return { viewer, clerk: mode.clerk };
+  },
   headers: () => ({ "Cache-Control": "private, no-store", Vary: "Cookie" }),
   head: () => ({
     // Replace these placeholders with the app's name and description when first building the app.
@@ -137,14 +141,18 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
-  const viewer = Route.useLoaderData();
+  const { viewer, clerk } = Route.useLoaderData();
+
+  const app = (
+    <AuthProvider initialViewer={viewer} clerk={clerk}>
+      {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
+      <Outlet />
+    </AuthProvider>
+  );
 
   return (
     <QueryClientProvider client={queryClient}>
-      <AuthProvider initialViewer={viewer}>
-        {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-        <Outlet />
-      </AuthProvider>
+      {clerk ? <ClerkProvider>{app}</ClerkProvider> : app}
     </QueryClientProvider>
   );
 }

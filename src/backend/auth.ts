@@ -1,6 +1,7 @@
 import { deleteCookie, getCookie, getRequest, setCookie } from "@tanstack/react-start/server";
 
 import { serverEnv } from "./env";
+import { clerkEnabled } from "@/lib/clerk-enabled";
 import {
   createSessionRecord,
   findManagedViewer,
@@ -69,6 +70,11 @@ export async function getManagedSessionAuth() {
 }
 
 export async function getCurrentViewer(): Promise<Viewer | null> {
+  // With Clerk on, older ExposeMap and Neon sessions no longer count.
+  if (clerkEnabled()) {
+    const { getClerkViewer } = await import("./clerk");
+    return getClerkViewer();
+  }
   const token = getCookie(sessionCookieName());
   if (token) return resolveSessionToken(token);
   const session = await (await getManagedSessionAuth())?.getSession();

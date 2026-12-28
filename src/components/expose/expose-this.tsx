@@ -1,399 +1,267 @@
-import { useMemo, useState } from "react";
-import { ArrowRight, ExternalLink, Link2, Loader2, MapPin, Search, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link2, MapPin } from "lucide-react";
 import { useRouter } from "@tanstack/react-router";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { MapView } from "./map-view";
 import { useAuth } from "./auth-context";
-import { classifyPlaceReputation, REPUTATION_TOKENS } from "@/domain/reputation";
-import type { CategoryId, Place } from "@/domain/types";
-import { resolvePlaceFn, searchPlacesFn } from "@/api/places";
+import { CATEGORY_OPTIONS } from "@/domain/categories";
+import type { CategoryId } from "@/domain/types";
+import { importGoogleMapsPlaceFn, previewGoogleMapsFn } from "@/api/google-maps";
 import { validateGoogleMapsShareUrl } from "@/lib/google-maps-share";
-import { googleMapsSearchUrl } from "@/lib/external-search";
+import type { PlaceMatch } from "@/backend/repositories/google-places";
 
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  places: Place[];
-  onResolved?: (slug: string) => void;
+  /** A link handed over by the address bar (the browser extension does this). */
+  initialLink?: string | undefined;
 }
 
-type Step = "input" | "matching" | "confirm" | "done";
-
-export function ExposeThis({ open, onOpenChange, places, onResolved }: Props) {
+/** Add a place from a Google Maps link, or jump to it if it is already here. */
+export function ExposeThis({ open, onOpenChange, initialLink }: Props) {
   const router = useRouter();
   const { viewer, openAuth } = useAuth();
-  const [step, setStep] = useState<Step>("input");
-  const [linkInput, setLinkInput] = useState("");
-  const [nameInput, setNameInput] = useState("");
+  const [url, setUrl] = useState("");
+  const [read, setRead] = useState(false);
+  const [name, setName] = useState("");
+  const [category, setCategory] = useState<CategoryId>("other");
+  const [pin, setPin] = useState<[number, number] | null>(null);
+  const [matches, setMatches] = useState<PlaceMatch[]>([]);
+  const [askAgain, setAskAgain] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const [resultMessage, setResultMessage] = useState("");
-  const [resolvedSlug, setResolvedSlug] = useState<string | null>(null);
-  const [existingMatches, setExistingMatches] = useState<Place[]>([]);
-  const [parsedLink, setParsedLink] = useState<ReturnType<
-    typeof validateGoogleMapsShareUrl
-  > | null>(null);
+  const started = useRef("");
 
-  function reset() {
-    setStep("input");
-    setLinkInput("");
-    setNameInput("");
-    setPending(false);
+  const reset = useCallback(() => {
+    setRead(false);
+    setName("");
+    setCategory("other");
+    setPin(null);
+    setMatches([]);
+    setAskAgain(false);
     setError("");
-    setResultMessage("");
-    setResolvedSlug(null);
-    setExistingMatches([]);
-    setParsedLink(null);
-  }
+  }, []);
 
   function close() {
     reset();
+    setUrl("");
     onOpenChange(false);
   }
 
-  const parsed = useMemo(() => {
-    if (!linkInput.trim()) return null;
-    return validateGoogleMapsShareUrl(linkInput);
-  }, [linkInput]);
+  const goTo = useCallback(
+    async (slug: string) => {
+      onOpenChange(false);
+      await router.navigate({ to: "/places/$slug", params: { slug } });
+    },
+    [onOpenChange, router],
+  );
 
-  async function handleSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    setError("");
-
-    const link = linkInput.trim();
-    const name = nameInput.trim();
-
-    if (!link && !name) {
-      setError("Paste a Google Maps link or enter an organization name.");
-      return;
-    }
-
-    // Validate link if provided.
-    if (link) {
-      const validation = validateGoogleMapsShareUrl(link);
-      if (!validation.valid) {
-        setError(validation.error ?? "Invalid Google Maps link.");
+  const readLink = useCallback(
+    async (link: string) => {
+      reset();
+      const check = validateGoogleMapsShareUrl(link);
+      if (!check.valid) {
+        setError(check.error ?? "Invalid Google Maps link.");
         return;
       }
-      setParsedLink(validation);
-    }
-
-    setPending(true);
-    setStep("matching");
-
-    try {
-      // Determine search query: from link query or name input.
-      const searchQuery = name || parsed?.query || "";
-      let matches: Place[] = [];
-
-      if (searchQuery) {
-        try {
-          matches = await searchPlacesFn({ data: { query: searchQuery, limit: 10 } });
-        } catch {
-          matches = [];
-        }
-      }
-
-      // Also search by coordinates if available from link.
-      if (parsed?.latitude && parsed?.longitude && matches.length === 0) {
-        try {
-          const coordQuery = `${parsed.latitude},${parsed.longitude}`;
-          matches = await searchPlacesFn({ data: { query: coordQuery, limit: 10 } });
-        } catch {
-          matches = [];
-        }
-      }
-
-      setExistingMatches(matches);
-
-      // If exact match found, navigate to it.
-      if (matches.length > 0) {
-        const exactMatch = matches.find(
-          (m) => m.name.toLowerCase() === (name || parsed?.query || "").toLowerCase(),
-        );
-        if (exactMatch) {
-          setResolvedSlug(exactMatch.slug);
-          setResultMessage(`Found existing ExposeMap profile: ${exactMatch.name}`);
-          setStep("done");
+      setPending(true);
+      try {
+        const result = await previewGoogleMapsFn({ data: { url: link } });
+        if (!result.ok) {
+          setError(result.message);
           return;
         }
-      }
-
-      // No exact match — offer to create if we have enough info.
-      if (parsed?.valid && parsed.latitude && parsed.longitude) {
-        setStep("confirm");
-      } else if (name) {
-        setStep("confirm");
-      } else {
-        setError(
-          "Could not extract enough information to create a profile. Try entering the organization name.",
+        const { data } = result;
+        if (data.existingSlug) {
+          await goTo(data.existingSlug);
+          return;
+        }
+        setName(data.name ?? "");
+        setPin(
+          data.latitude !== null && data.longitude !== null
+            ? [data.longitude, data.latitude]
+            : null,
         );
-        setStep("input");
+        setMatches(data.matches);
+        setRead(true);
+      } catch {
+        setError("Could not read the link. Try again.");
+      } finally {
+        setPending(false);
       }
-    } catch {
-      setError("Could not search for matching places. Try again.");
-      setStep("input");
-    } finally {
-      setPending(false);
-    }
-  }
+    },
+    [goTo, reset],
+  );
 
-  async function handleCreate() {
+  useEffect(() => {
+    if (!initialLink || started.current === initialLink) return;
+    started.current = initialLink;
+    setUrl(initialLink);
+    void readLink(initialLink);
+  }, [initialLink, readLink]);
+
+  async function save(choice: { attachTo?: string; addAnyway?: boolean }) {
     if (!viewer) {
       openAuth("sign-in");
       return;
     }
-
-    const name = nameInput.trim() || parsed?.query || "";
-    if (!name) {
-      setError("An organization name is required.");
+    if (!choice.attachTo && (!pin || name.trim().length < 2)) {
+      setError("Add the place name and click the map where it is.");
       return;
     }
-
     setPending(true);
+    setError("");
     try {
-      const result = await resolvePlaceFn({
+      const result = await importGoogleMapsPlaceFn({
         data: {
-          name,
-          latitude: parsed?.latitude ?? 0,
-          longitude: parsed?.longitude ?? 0,
-          category: "other",
-          sourceProvider: "google-maps-reference",
-          sourceExternalId: parsed?.url ?? name,
-          sourceUrl: parsed?.url ?? null,
-          address: null,
-          website: null,
-          aliases: [],
-          countryCode: null,
+          url,
+          name: name.trim().length >= 2 ? name.trim() : "Place",
+          categoryId: category,
+          longitude: pin?.[0] ?? 0,
+          latitude: pin?.[1] ?? 0,
+          ...choice,
         },
       });
-
-      if (result.status === "existing" || result.status === "created") {
-        setResolvedSlug(result.slug);
-        setResultMessage(
-          result.status === "created"
-            ? `Created new ExposeMap profile: ${name}`
-            : `Found existing ExposeMap profile: ${name}`,
-        );
-        setStep("done");
-        onResolved?.(result.slug);
-      } else if (result.status === "duplicate") {
-        setExistingMatches(
-          result.duplicateCandidates.map((c) => ({
-            id: c.id,
-            slug: c.slug,
-            name: c.name,
-            category: "other" as CategoryId,
-            categoryLabel: "Other Places",
-            longitude: 0,
-            latitude: 0,
-            locality: null,
-            address: null,
-            postcode: null,
-            website: null,
-            phone: null,
-            organizationId: null,
-            organizationName: null,
-            parentPlaceId: null,
-            kind: "place",
-            source: {
-              provider: "google-maps-reference",
-              externalId: c.id,
-              url: null,
-              license: null,
-              attribution: null,
-            },
-            verification: "community" as const,
-            reviewCount: 0,
-            averageRating: null,
-            negativeReviewCount: 0,
-          })),
-        );
-        setResultMessage("Possible duplicate found. Review the candidates below.");
-        setStep("confirm");
+      if (!result.ok) {
+        setError(result.message);
+      } else if (result.data.status === "check") {
+        setMatches(result.data.matches);
+        setAskAgain(true);
       } else {
-        setResolvedSlug(result.slug);
-        setResultMessage(`Resolved place: ${name}`);
-        setStep("done");
+        await goTo(result.data.slug);
       }
     } catch {
-      setError("Could not resolve the place. Try again.");
+      setError("Could not add the place. Try again.");
     } finally {
       setPending(false);
     }
   }
 
-  function handleNavigateToPlace() {
-    if (resolvedSlug) {
-      router.navigate({ to: "/places/$slug", params: { slug: resolvedSlug } });
-      close();
-    }
-  }
-
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto bg-card sm:max-w-xl w-[calc(100%-32px)] rounded-lg">
-        <DialogTitle>
-          {step === "input"
-            ? "Expose This!"
-            : step === "matching"
-              ? "Searching for matches…"
-              : step === "confirm"
-                ? "Confirm place identity"
-                : "Done"}
-        </DialogTitle>
+        <DialogTitle>Expose This!</DialogTitle>
         <DialogDescription>
-          {step === "input"
-            ? "Paste a Google Maps link or enter an organization name to create an independent ExposeMap profile."
-            : step === "matching"
-              ? "Checking for existing ExposeMap profiles and independent geographic data."
-              : step === "confirm"
-                ? "Review possible matches and confirm the organization identity."
-                : "The place has been resolved. You can now view its profile and write a review."}
+          Paste a Google Maps link. ExposeMap reads only the place name and pin written in the link,
+          and keeps the link. No Google address, rating, review or photo is copied.
         </DialogDescription>
+        <form
+          className="flow-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void readLink(url.trim());
+          }}
+        >
+          <label className="form-field">
+            <span>
+              <Link2 aria-hidden="true" className="inline-icon" /> Google Maps link
+            </span>
+            <input
+              value={url}
+              onChange={(event) => {
+                setUrl(event.target.value);
+                reset();
+              }}
+              placeholder="https://maps.app.goo.gl/…"
+              autoComplete="off"
+            />
+          </label>
+          {!read && (
+            <Button type="submit" disabled={pending || !url.trim()}>
+              {pending ? "Reading…" : "Read link"}
+            </Button>
+          )}
+        </form>
 
-        {step === "input" && (
-          <form className="flow-form" onSubmit={handleSubmit}>
-            <label className="form-field">
-              <span>
-                <Link2 aria-hidden="true" className="inline-icon" /> Google Maps link (optional)
-              </span>
-              <input
-                value={linkInput}
-                onChange={(event) => setLinkInput(event.target.value)}
-                placeholder="https://www.google.com/maps/place/..."
-                autoComplete="off"
-              />
-            </label>
-            {parsed && linkInput.trim() && (
-              <div className={`notice ${parsed.valid ? "" : "notice-warn"}`}>
-                {parsed.valid ? (
-                  <>
-                    <strong>Valid Google Maps link</strong>
-                    {parsed.query && <span> · {parsed.query}</span>}
-                    {parsed.latitude && parsed.longitude && (
-                      <span>
-                        {" "}
-                        · {parsed.latitude.toFixed(4)}, {parsed.longitude.toFixed(4)}
-                      </span>
-                    )}
-                  </>
-                ) : (
-                  <span>{parsed.error}</span>
-                )}
-              </div>
-            )}
-            <label className="form-field">
-              <span>
-                <Search aria-hidden="true" className="inline-icon" /> Organization name
-              </span>
-              <input
-                value={nameInput}
-                onChange={(event) => setNameInput(event.target.value)}
-                placeholder="Or enter the organization name"
-                autoComplete="off"
-              />
-            </label>
-            <p className="form-help">
-              Google Maps helps you find the organization. ExposeMap builds its profile from
-              independently sourced information. No Google business data is copied.
-            </p>
-            {error && (
-              <p role="alert" className="notice notice-error">
-                {error}
-              </p>
-            )}
-            <div className="flow-actions">
-              <Button variant="outline" type="button" onClick={close}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={pending || (!linkInput.trim() && !nameInput.trim())}>
-                {pending ? "Searching…" : "Search ExposeMap"}
-              </Button>
+        {read && matches.length > 0 && (
+          <div className="notice">
+            <strong>Is it one of these?</strong>
+            <div className="place-picker" role="list" aria-label="Matching places">
+              {matches.map((match) => (
+                <button
+                  type="button"
+                  role="listitem"
+                  key={match.id}
+                  className="place-picker-item"
+                  disabled={pending}
+                  onClick={() => void save({ attachTo: match.id })}
+                >
+                  <strong>{match.name}</strong>
+                  <span>
+                    {match.distanceMeters === null
+                      ? "Same or similar name"
+                      : `${match.distanceMeters} m from the pin`}
+                  </span>
+                </button>
+              ))}
             </div>
+          </div>
+        )}
+
+        {read && (
+          <form
+            className="flow-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void save(askAgain ? { addAnyway: true } : {});
+            }}
+          >
+            <label className="form-field">
+              Place name
+              <input
+                required
+                minLength={2}
+                maxLength={200}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </label>
+            <label className="form-field">
+              Category
+              <select
+                value={category}
+                onChange={(event) => setCategory(event.target.value as CategoryId)}
+              >
+                {CATEGORY_OPTIONS.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="flow-map">
+              <MapView
+                places={[]}
+                selectedId={null}
+                onSelect={() => {}}
+                onPin={(lng, lat) => setPin([lng, lat])}
+                requestPin={pin}
+              />
+            </div>
+            <p className="form-help" role="status">
+              <MapPin aria-hidden="true" className="inline-icon" />{" "}
+              {pin
+                ? `Pin at ${pin[1].toFixed(5)}, ${pin[0].toFixed(5)}. Click the map to move it.`
+                : "This link has no pin. Click the map where the place is."}
+            </p>
+            <Button type="submit" disabled={pending || !pin || name.trim().length < 2}>
+              {pending
+                ? "Adding…"
+                : !viewer
+                  ? "Sign in to add"
+                  : askAgain
+                    ? "None of these, add it"
+                    : "Add this place"}
+            </Button>
           </form>
         )}
 
-        {step === "matching" && (
-          <div className="flow-form" style={{ textAlign: "center", padding: "24px 0" }}>
-            <Loader2 className="animate-spin" size={32} style={{ margin: "0 auto 12px" }} />
-            <p>Checking for existing ExposeMap profiles…</p>
-          </div>
-        )}
-
-        {step === "confirm" && (
-          <div className="flow-form">
-            {existingMatches.length > 0 && (
-              <div className="notice">
-                <strong>Possible existing matches</strong>
-                <div className="place-picker" role="list" aria-label="Matching places">
-                  {existingMatches.map((candidate) => (
-                    <button
-                      type="button"
-                      key={candidate.id}
-                      role="listitem"
-                      className="place-picker-item"
-                      onClick={() => {
-                        setResolvedSlug(candidate.slug);
-                        setResultMessage(`Selected existing profile: ${candidate.name}`);
-                        setStep("done");
-                      }}
-                    >
-                      <strong>{candidate.name}</strong>
-                      <span>
-                        {candidate.categoryLabel}
-                        {candidate.address ? ` · ${candidate.address}` : ""}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-            {existingMatches.length === 0 && (
-              <p className="form-help">
-                No existing ExposeMap profile found. You can create a new one from independently
-                sourced information.
-              </p>
-            )}
-            {error && (
-              <p role="alert" className="notice notice-error">
-                {error}
-              </p>
-            )}
-            <div className="flow-actions">
-              <Button variant="outline" type="button" onClick={() => setStep("input")}>
-                Back
-              </Button>
-              <Button type="button" disabled={pending} onClick={() => void handleCreate()}>
-                {pending ? "Creating…" : "Create ExposeMap profile"}
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {step === "done" && (
-          <div className="flow-form">
-            <p role="status" className="notice">
-              {resultMessage}
-            </p>
-            {resolvedSlug && (
-              <div className="flow-actions">
-                <Button type="button" onClick={handleNavigateToPlace}>
-                  View profile <ArrowRight />
-                </Button>
-                <Button variant="outline" type="button" onClick={close}>
-                  Close
-                </Button>
-              </div>
-            )}
-            {!resolvedSlug && (
-              <Button type="button" onClick={close}>
-                Close
-              </Button>
-            )}
-          </div>
+        {error && (
+          <p role="alert" className="notice notice-error">
+            {error}
+          </p>
         )}
       </DialogContent>
     </Dialog>

@@ -20,11 +20,12 @@ interface ReviewRow {
   published_at: Date | string;
   viewer_vote: number | null;
   is_own: boolean;
+  issue_type: string | null;
 }
 
 const REVIEW_SELECT = `
   select r.id, r.place_id, r.rating, r.title, r.body, r.experience_date, r.relationship,
-         r.status, r.featured_approved, r.upvote_count, r.downvote_count,
+         r.issue_type, r.status, r.featured_approved, r.upvote_count, r.downvote_count,
          coalesce(r.published_at, r.created_at) as published_at,
          coalesce(v.direction, 0) as viewer_vote,
          coalesce(r.author_id = $2::uuid, false) as is_own
@@ -56,6 +57,7 @@ function mapReview(row: ReviewRow): Review {
     featuredApproved: row.featured_approved,
     viewerVote: row.viewer_vote === 1 ? 1 : row.viewer_vote === -1 ? -1 : 0,
     isOwn: row.is_own,
+    issueType: row.issue_type,
   };
 }
 
@@ -98,15 +100,16 @@ export async function createReview(input: {
   body: string;
   experienceDate: string;
   relationship: string;
+  issueType?: string | null;
 }): Promise<{ id: string; status: ReviewStatus }> {
-  const assessment = assessReviewRisk({ title: input.title, body: input.body });
+  const assessment = assessReviewRisk(input);
   try {
     return await withTransaction(async (client) => {
       const result = await client.query<{ id: string; status: ReviewStatus }>(
         `insert into reviews (
            place_id, author_id, rating, title, body, experience_date, relationship,
-           status, moderation_note, published_at
-         ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+           status, moderation_note, published_at, issue_type
+         ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          returning id, status`,
         [
           input.placeId,
@@ -119,6 +122,7 @@ export async function createReview(input: {
           assessment.status,
           assessment.note,
           assessment.status === "published" ? new Date() : null,
+          input.issueType ?? null,
         ],
       );
       const review = result.rows[0]!;
@@ -152,10 +156,16 @@ export async function updateReview(input: {
   body: string;
   experienceDate: string;
   relationship: string;
+  /** Left out: keep the review's current issue. `null`: clear it. */
+  issueType?: string | null;
 }): Promise<{ status: ReviewStatus }> {
   return withTransaction(async (client) => {
-    const existing = await client.query<{ author_id: string; status: ReviewStatus }>(
-      "select author_id, status from reviews where id = $1 for update",
+    const existing = await client.query<{
+      author_id: string;
+      status: ReviewStatus;
+      issue_type: string | null;
+    }>(
+      "select author_id, status, issue_type from reviews where id = $1 for update",
       [input.reviewId],
     );
     const review = existing.rows[0];
@@ -164,12 +174,13 @@ export async function updateReview(input: {
       throw new DomainError("You can only edit your own review.");
     if (review.status === "removed") throw new DomainError("A removed review cannot be edited.");
 
-    const assessment = assessReviewRisk({ title: input.title, body: input.body });
+    const issueType = input.issueType === undefined ? review.issue_type : input.issueType;
+    const assessment = assessReviewRisk({ title: input.title, body: input.body, issueType });
     const status: ReviewStatus = assessment.status;
     await client.query(
       `update reviews set
          rating = $2, title = $3, body = $4, experience_date = $5, relationship = $6,
-         status = $7, moderation_note = $8,
+         status = $7, moderation_note = $8, issue_type = $9,
          featured_approved = false, featured_approved_by = null, featured_approved_at = null,
          published_at = case when $7 = 'published' then coalesce(published_at, now()) else null end
        where id = $1`,
@@ -182,6 +193,7 @@ export async function updateReview(input: {
         input.relationship,
         status,
         assessment.note,
+        issueType,
       ],
     );
     await client.query(
@@ -324,6 +336,7 @@ export interface ModerationQueue {
     rating: number;
     createdAt: string;
     moderationNote: string | null;
+    issueType: string | null;
   }>;
   openReports: Array<{
     id: string;
@@ -376,9 +389,10 @@ export async function getModerationQueue(): Promise<ModerationQueue> {
       rating: number;
       created_at: Date;
       moderation_note: string | null;
+      issue_type: string | null;
     }>(
       `select r.id, p.name as place_name, p.slug as place_slug, r.title, r.body, r.rating,
-              r.created_at, r.moderation_note
+              r.created_at, r.moderation_note, r.issue_type
          from reviews r join places p on p.id = r.place_id
         where r.status = 'pending'
         order by r.created_at asc`,
@@ -455,6 +469,7 @@ export async function getModerationQueue(): Promise<ModerationQueue> {
       rating: row.rating,
       createdAt: isoTimestamp(row.created_at),
       moderationNote: row.moderation_note,
+      issueType: row.issue_type,
     })),
     openReports: reports.rows.map((row) => ({
       id: row.id,

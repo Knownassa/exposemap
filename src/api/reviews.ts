@@ -67,6 +67,7 @@ export const createReviewFn = createServerFn({ method: "POST" })
         body: data.body,
         experienceDate: data.experienceDate,
         relationship: data.relationship,
+        issueType: data.issueType ?? null,
       });
       return { ok: true as const, data: result };
     } catch (error) {
@@ -100,6 +101,7 @@ export const updateReviewFn = createServerFn({ method: "POST" })
         body: data.body,
         experienceDate: data.experienceDate,
         relationship: data.relationship,
+        ...(data.issueType === undefined ? {} : { issueType: data.issueType }),
       });
       return { ok: true as const, data: result };
     } catch (error) {

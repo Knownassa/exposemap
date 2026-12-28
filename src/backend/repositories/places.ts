@@ -26,6 +26,7 @@ interface PlaceRow {
   parent_place_id: string | null;
   kind: string;
   verification: Verification;
+  google_maps_url: string | null;
   source_provider: string | null;
   source_external_id: string | null;
   source_url: string | null;
@@ -40,7 +41,7 @@ const PLACE_SELECT = `
   select p.id, p.slug, p.name, p.category_id, c.label as category_label,
          p.longitude, p.latitude, p.locality, p.address, p.postcode, p.website, p.phone,
          p.organization_id, o.name as organization_name, p.parent_place_id, p.kind,
-         p.verification,
+         p.verification, p.google_maps_url,
          sr.provider as source_provider, sr.external_id as source_external_id,
          coalesce(p.source_url, sr.url) as source_url,
          sr.license as source_license, sr.attribution as source_attribution,
@@ -75,6 +76,7 @@ function mapPlace(row: PlaceRow): Place {
     parentPlaceId: row.parent_place_id,
     kind: row.kind,
     verification: row.verification,
+    googleMapsUrl: row.google_maps_url,
     source: {
       provider: row.source_provider ?? "community",
       externalId: row.source_external_id,

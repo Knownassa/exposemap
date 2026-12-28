@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { findIssue } from "@/domain/issues";
 import { categoryIds } from "@/domain/types";
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -51,8 +52,14 @@ export const slugSchema = z.object({
     .regex(/^[a-z0-9-]+$/),
 });
 
+export const issueTypeSchema = z
+  .string()
+  .max(80)
+  .refine((value) => findIssue(value) !== null, "Choose an issue from the list.");
+
 export const reviewInputSchema = z.object({
   placeId: z.string().uuid(),
+  issueType: issueTypeSchema.nullable().optional(),
   rating: z.number().int().min(1).max(5),
   title: z.string().trim().min(3).max(160),
   body: z.string().trim().min(20).max(5000),
@@ -95,6 +102,7 @@ export const reviewReportSchema = z.object({
     "spam",
     "impersonation",
     "coordinated-voting",
+    "false-accusation",
     "other",
   ]),
   details: z.string().trim().max(2000).optional(),

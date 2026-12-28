@@ -58,6 +58,8 @@ export interface Place {
   parentPlaceId: string | null;
   kind: string;
   source: PlaceSource;
+  /** The Google Maps link a member gave for this place, if any. */
+  googleMapsUrl?: string | null;
   verification: Verification;
   reviewCount: number;
   averageRating: number | null;
@@ -81,6 +83,7 @@ export interface Review {
   featuredApproved: boolean;
   viewerVote: -1 | 0 | 1;
   isOwn: boolean;
+  issueType?: string | null;
 }
 
 export interface ReviewReport {

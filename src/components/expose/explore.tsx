@@ -33,6 +33,8 @@ interface Coverage {
 }
 
 interface Props {
+  /** A Google Maps link from the address bar. */
+  mapsLink?: string | undefined;
   initialPlaces: Place[];
   categories: Category[];
   coverage: Coverage;
@@ -48,7 +50,7 @@ const LEGEND = [
   { label: "Limited", color: "#929BA8" },
 ];
 
-export function Explore({ initialPlaces, categories, coverage }: Props) {
+export function Explore({ initialPlaces, categories, coverage, mapsLink }: Props) {
   const router = useRouter();
   const [places, setPlaces] = useState(initialPlaces);
   const [query, setQuery] = useState("");
@@ -60,7 +62,7 @@ export function Explore({ initialPlaces, categories, coverage }: Props) {
   const [collapsed, setCollapsed] = useState(false);
   const [writing, setWriting] = useState(false);
   const [writePlace, setWritePlace] = useState<Place | null>(null);
-  const [exposeThisOpen, setExposeThisOpen] = useState(false);
+  const [exposeThisOpen, setExposeThisOpen] = useState(Boolean(mapsLink));
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
   const firstSearch = useRef(true);
@@ -204,8 +206,9 @@ export function Explore({ initialPlaces, categories, coverage }: Props) {
   }
 
   async function select(place: Place) {
-    // If the place has an external source provider, resolve/create canonical place first.
-    if (place.source && place.source.provider && place.source.provider !== "openstreetmap") {
+    // A result from an outside search needs an ExposeMap place first.
+    const provider = place.source.provider;
+    if (provider === "photon" || provider === "geoapify") {
       try {
         const result = await resolvePlaceFn({
           data: {
@@ -213,13 +216,10 @@ export function Explore({ initialPlaces, categories, coverage }: Props) {
             latitude: place.latitude,
             longitude: place.longitude,
             category: place.category,
-            sourceProvider: place.source.provider,
+            sourceProvider: provider,
             sourceExternalId: place.source.externalId ?? place.id,
-            sourceUrl: place.source.url ?? null,
             address: place.address ?? null,
             website: place.website ?? null,
-            aliases: [],
-            countryCode: null,
           },
         });
 
@@ -499,7 +499,10 @@ export function Explore({ initialPlaces, categories, coverage }: Props) {
                           {place.locality ? ` · ${place.locality}` : ""}
                         </p>
                         <a
-                          href={googleMapsSearchUrl(place.name + " " + (place.locality ?? ""))}
+                          href={
+                            place.googleMapsUrl ??
+                            googleMapsSearchUrl(place.name + " " + (place.locality ?? ""))
+                          }
                           target="_blank"
                           rel="noopener noreferrer"
                           className="result-open"
@@ -695,13 +698,7 @@ export function Explore({ initialPlaces, categories, coverage }: Props) {
       <ExposeThis
         open={exposeThisOpen}
         onOpenChange={setExposeThisOpen}
-        places={places}
-        onResolved={async (slug) => {
-          router.navigate({
-            to: "/places/$slug",
-            params: { slug },
-          });
-        }}
+        initialLink={mapsLink}
       />
     </div>
   );

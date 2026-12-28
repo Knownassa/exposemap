@@ -2,8 +2,9 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
 import { searchSchema, slugSchema } from "@/domain/validation";
+import { categoryIds } from "@/domain/types";
 import type { WikidataOrg } from "@/backend/geography/wikidata";
-import type { CategoryId, Place } from "@/domain/types";
+import type { Place } from "@/domain/types";
 import type { DuplicateCandidate } from "@/backend/repositories/places";
 
 export const loadExploreFn = createServerFn({ method: "GET" }).handler(async () => {
@@ -133,36 +134,51 @@ export const discoverExternalPlacesFn = createServerFn({ method: "GET" })
     return geoapifySearch(data.query, { limit: data.limit ?? 15 });
   });
 
+/**
+ * Turn a result from an outside search into an ExposeMap place. It writes to the
+ * database, so it needs a signed-in person and is rate limited.
+ */
 export const resolvePlaceFn = createServerFn({ method: "POST" })
   .validator(
     z.object({
-      name: z.string().min(1),
-      latitude: z.number(),
-      longitude: z.number(),
-      category: z.string().optional(),
-      sourceProvider: z.string(),
-      sourceExternalId: z.string(),
-      sourceUrl: z.string().nullable().optional(),
-      address: z.string().nullable().optional(),
-      website: z.string().nullable().optional(),
-      aliases: z.array(z.string()).optional(),
-      countryCode: z.string().nullable().optional(),
+      name: z.string().trim().min(1).max(200),
+      latitude: z.number().min(-90).max(90),
+      longitude: z.number().min(-180).max(180),
+      category: z.enum(categoryIds).optional(),
+      sourceProvider: z.enum(["photon", "geoapify"]),
+      sourceExternalId: z.string().min(1).max(300),
+      address: z.string().max(300).nullable().optional(),
+      website: z
+        .string()
+        .max(500)
+        .regex(/^https?:\/\//)
+        .nullable()
+        .optional(),
     }),
   )
   .handler(async ({ data }) => {
-    const { resolveCanonicalPlace } = await import("@/backend/resolver");
+    const [{ requireViewer }, { consumeRateLimit }, { resolveCanonicalPlace }] = await Promise.all([
+      import("@/backend/auth"),
+      import("@/backend/rate-limit"),
+      import("@/backend/resolver"),
+    ]);
+    const viewer = await requireViewer();
+    const limit = await consumeRateLimit({
+      scope: "place:resolve",
+      subject: viewer.id,
+      limit: 20,
+      windowSeconds: 24 * 60 * 60,
+    });
+    if (!limit.allowed) throw new Error("Daily place limit reached.");
     return resolveCanonicalPlace({
       name: data.name,
       latitude: data.latitude,
       longitude: data.longitude,
-      category: (data.category as CategoryId | undefined) ?? ("other" as CategoryId),
+      category: data.category ?? "other",
       sourceProvider: data.sourceProvider,
       sourceExternalId: data.sourceExternalId,
-      sourceUrl: data.sourceUrl ?? null,
       address: data.address ?? null,
       website: data.website ?? null,
-      aliases: data.aliases ?? [],
-      countryCode: data.countryCode ?? null,
     });
   });
 

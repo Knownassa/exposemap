@@ -18,7 +18,7 @@ const client = await pool.connect();
 try {
   const managed = await client.query<{ role: string }>(
     `update users set role = case when role = 'member' then 'moderator' else role end
-      where lower(email) = $1 and neon_auth_user_id is not null
+      where lower(email) = $1 and (neon_auth_user_id is not null or clerk_user_id is not null)
       returning role`,
     [email],
   );
@@ -33,7 +33,7 @@ try {
       `insert into users (email, password_hash, role, display_name)
      values ($1, $2, 'moderator', 'Local moderator')
      on conflict (lower(email)) do update
-        set password_hash = case when users.neon_auth_user_id is null
+        set password_hash = case when users.neon_auth_user_id is null and users.clerk_user_id is null
                                  then excluded.password_hash else users.password_hash end,
             role = case when users.role = 'admin' then 'admin' else 'moderator' end
      returning id, role`,

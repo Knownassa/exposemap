@@ -1,6 +1,14 @@
 import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
 
 import { signInSchema, signUpSchema } from "@/domain/validation";
+import { clerkEnabled } from "@/lib/clerk-enabled";
+
+const USE_CLERK = "Sign-in has moved. Reload the page and use the new sign-in.";
+
+export const getAuthModeFn = createServerFn({ method: "GET" }).handler(async () => ({
+  clerk: clerkEnabled(),
+}));
 
 export const getViewerFn = createServerFn({ method: "GET" }).handler(async () => {
   const { getCurrentViewer } = await import("@/backend/auth");
@@ -10,6 +18,7 @@ export const getViewerFn = createServerFn({ method: "GET" }).handler(async () =>
 export const signUpFn = createServerFn({ method: "POST" })
   .validator(signUpSchema)
   .handler(async ({ data }) => {
+    if (clerkEnabled()) return { ok: false as const, message: USE_CLERK };
     const [{ startUserSession }, { consumeRateLimit, requestSubject }, users] = await Promise.all([
       import("@/backend/auth"),
       import("@/backend/rate-limit"),
@@ -69,6 +78,7 @@ export const signUpFn = createServerFn({ method: "POST" })
 export const signInFn = createServerFn({ method: "POST" })
   .validator(signInSchema)
   .handler(async ({ data }) => {
+    if (clerkEnabled()) return { ok: false as const, message: USE_CLERK };
     const [{ startUserSession }, { combineSubjects, consumeRateLimit, requestSubject }, users] =
       await Promise.all([
         import("@/backend/auth"),
@@ -168,6 +178,39 @@ export const deleteAccountFn = createServerFn({ method: "POST" })
     }
     await users.deleteUser(viewer.id);
     await endCurrentSession();
+    return { ok: true as const, data: { deleted: true } };
+  });
+
+export const deleteClerkAccountFn = createServerFn({ method: "POST" })
+  .validator(z.object({ confirm: z.literal("DELETE") }))
+  .handler(async () => {
+    if (!clerkEnabled()) return { ok: false as const, message: "Reload the page and try again." };
+    const [{ getCurrentViewer }, users, { deleteClerkUser }, { consumeRateLimit }] =
+      await Promise.all([
+        import("@/backend/auth"),
+        import("@/backend/repositories/users"),
+        import("@/backend/clerk"),
+        import("@/backend/rate-limit"),
+      ]);
+    const current = await getCurrentViewer();
+    if (!current) return { ok: false as const, message: "Sign in to delete your account." };
+    const limit = await consumeRateLimit({
+      scope: "account:delete",
+      subject: current.id,
+      limit: 5,
+      windowSeconds: 60 * 60,
+    });
+    if (!limit.allowed) {
+      return { ok: false as const, message: "Too many attempts. Try again later." };
+    }
+    try {
+      const clerkUserId = await users.getClerkUserId(current.id);
+      if (clerkUserId) await deleteClerkUser(clerkUserId);
+      await users.deleteUser(current.id);
+    } catch (error) {
+      console.error("account deletion failed", error);
+      return { ok: false as const, message: "Could not delete the account. Try again." };
+    }
     return { ok: true as const, data: { deleted: true } };
   });
 

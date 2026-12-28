@@ -61,6 +61,62 @@ export async function syncManagedViewer(user: { id: string; email: string }): Pr
   return mapViewer(result.rows[0]!);
 }
 
+export async function findClerkViewer(clerkUserId: string): Promise<Viewer | null> {
+  const result = await query<UserRow>(
+    "select id, email, role, display_name from users where clerk_user_id = $1",
+    [clerkUserId],
+  );
+  return result.rows[0] ? mapViewer(result.rows[0]) : null;
+}
+
+/**
+ * Link a Clerk user (email already verified by Clerk) to an account.
+ *
+ * Older sign-ups never proved they owned their email, so linking removes the
+ * old password and ends the old sessions. Whoever owns the inbox owns the account.
+ */
+export async function syncClerkViewer(user: { id: string; email: string }): Promise<Viewer> {
+  const email = normalizeEmail(user.email);
+  return withTransaction(async (client) => {
+    const existing = await client.query<{ id: string }>(
+      "select id from users where lower(email) = $1 for update",
+      [email],
+    );
+    const id = existing.rows[0]?.id;
+    if (id) {
+      await client.query(
+        `update users set clerk_user_id = $2, password_hash = null, neon_auth_user_id = null
+          where id = $1`,
+        [id, user.id],
+      );
+      await client.query("delete from sessions where user_id = $1", [id]);
+      await client.query(
+        `insert into audit_log (actor_user_id, action, target_type, target_id)
+         values ($1, 'auth.clerk-link', 'user', $2)`,
+        [id, id],
+      );
+    } else {
+      await client.query(
+        "insert into users (email, clerk_user_id) values ($1, $2) on conflict do nothing",
+        [email, user.id],
+      );
+    }
+    const result = await client.query<UserRow>(
+      "select id, email, role, display_name from users where clerk_user_id = $1",
+      [user.id],
+    );
+    return mapViewer(result.rows[0]!);
+  });
+}
+
+export async function getClerkUserId(userId: string): Promise<string | null> {
+  const result = await query<{ clerk_user_id: string | null }>(
+    "select clerk_user_id from users where id = $1",
+    [userId],
+  );
+  return result.rows[0]?.clerk_user_id ?? null;
+}
+
 export async function authenticateUser(email: string, password: string): Promise<Viewer | null> {
   const result = await query<UserRow>(
     `select id, email, role, display_name, password_hash

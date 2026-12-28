@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { deleteAccountFn } from "@/api/auth";
+import { deleteAccountFn, deleteClerkAccountFn } from "@/api/auth";
 import { useAuth } from "./auth-context";
 
 export function AccountDialog({
@@ -19,7 +19,7 @@ export function AccountDialog({
   onSignOut: () => Promise<void>;
   onDeleted: () => Promise<void>;
 }) {
-  const { viewer } = useAuth();
+  const { viewer, clerk, openProfile } = useAuth();
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -32,7 +32,9 @@ export function AccountDialog({
     setError("");
     setPending(true);
     try {
-      const result = await deleteAccountFn({ data: { email: viewer!.email, password } });
+      const result = clerk
+        ? await deleteClerkAccountFn({ data: { confirm: "DELETE" } })
+        : await deleteAccountFn({ data: { email: viewer!.email, password } });
       if (!result.ok) {
         setError(result.message);
         return;
@@ -62,6 +64,18 @@ export function AccountDialog({
             <dd>{viewer.role === "member" ? "Member" : "Moderator"}</dd>
           </div>
         </dl>
+        {clerk && (
+          <Button
+            variant="outline"
+            onClick={() => {
+              // Close first: Clerk's screen cannot be used behind our dialog.
+              onOpenChange(false);
+              openProfile();
+            }}
+          >
+            Manage sign-in
+          </Button>
+        )}
         <Button variant="outline" onClick={() => void onSignOut()}>
           <LogOut /> Sign out
         </Button>
@@ -80,13 +94,13 @@ export function AccountDialog({
           ) : (
             <form className="flow-form" onSubmit={removeAccount}>
               <Label className="form-field">
-                Confirm your password
+                {clerk ? "Type DELETE to confirm" : "Confirm your password"}
                 <Input
-                  type="password"
+                  type={clerk ? "text" : "password"}
                   required
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
-                  autoComplete="current-password"
+                  autoComplete={clerk ? "off" : "current-password"}
                 />
               </Label>
               {error && (
@@ -94,7 +108,7 @@ export function AccountDialog({
                   {error}
                 </p>
               )}
-              <Button type="submit" variant="destructive" disabled={pending || !password}>
+              <Button type="submit" variant="destructive" disabled={pending || (clerk ? password !== "DELETE" : !password)}>
                 {pending ? "Deleting…" : "Delete my account"}
               </Button>
             </form>

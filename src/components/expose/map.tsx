@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { GeoJSONSource, Map as MapInstance, MapLayerMouseEvent } from "maplibre-gl";
+import type { GeoJSONSource, Map as MapInstance, MapLayerMouseEvent, Marker } from "maplibre-gl";
 import type { CategoryId, Place } from "@/domain/types";
 import { Button } from "@/components/ui/button";
 import { MapPin, RotateCcw } from "lucide-react";
@@ -353,6 +353,25 @@ export default function PlaceMap({
         duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 500,
       });
   }, [selectedId, status, places, styleEpoch]);
+
+  // The pin a person is placing for a new place.
+  const pinMarker = useRef<Marker | null>(null);
+  useEffect(() => {
+    pinMarker.current?.remove();
+    pinMarker.current = null;
+    const instance = map.current;
+    if (status !== "ready" || !instance || !requestPin) return;
+    void import("maplibre-gl").then((lib) => {
+      if (map.current !== instance) return;
+      pinMarker.current?.remove();
+      pinMarker.current = new lib.Marker().setLngLat(requestPin).addTo(instance);
+      instance.easeTo({
+        center: requestPin,
+        zoom: Math.max(instance.getZoom(), 15),
+        duration: 0,
+      });
+    });
+  }, [requestPin?.[0], requestPin?.[1], status, styleEpoch]);
 
   // User position indicator + accuracy radius (GPU-accelerated circle layer).
   useEffect(() => {

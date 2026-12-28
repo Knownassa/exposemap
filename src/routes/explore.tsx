@@ -6,6 +6,8 @@ import { publicBaseUrl } from "@/lib/base-url";
 import { loadExploreFn } from "@/api/places";
 
 export const Route = createFileRoute("/explore")({
+  validateSearch: (search: Record<string, unknown>): { maps?: string } =>
+    typeof search["maps"] === "string" ? { maps: search["maps"].slice(0, 2000) } : {},
   loader: () => loadExploreFn(),
   head: ({ loaderData }) =>
     buildPageHead({
@@ -22,8 +24,10 @@ export const Route = createFileRoute("/explore")({
 
 function ExploreRoute() {
   const data = Route.useLoaderData();
+  const { maps } = Route.useSearch();
   return (
     <Explore
+      mapsLink={maps}
       initialPlaces={data.places}
       categories={data.categories}
       coverage={data.coverage}

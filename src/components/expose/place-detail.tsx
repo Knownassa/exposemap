@@ -255,7 +255,10 @@ export function PlaceDetail({ data }: { data: PlacePageData }) {
                   View on map
                 </a>
                 <a
-                  href={googleMapsPlaceUrl(place.name, place.address ?? place.locality)}
+                  href={
+                    place.googleMapsUrl ??
+                    googleMapsPlaceUrl(place.name, place.address ?? place.locality)
+                  }
                   target="_blank"
                   rel="noopener noreferrer"
                   className="btn btn-ghost"
@@ -647,7 +650,7 @@ export function PlaceDetail({ data }: { data: PlacePageData }) {
                 <p className="aside-note">
                   {place.source.provider === "openstreetmap"
                     ? "Imported from OpenStreetMap. Location and tags are community-mapped, not independently verified by ExposeMap."
-                    : "Submitted through the ExposeMap community process and accepted by a moderator."}
+                    : "Added by the ExposeMap community. Not independently verified by ExposeMap."}
                 </p>
                 <button type="button" className="btn btn-sm" onClick={() => setCorrecting(true)}>
                   <PencilLine aria-hidden="true" />

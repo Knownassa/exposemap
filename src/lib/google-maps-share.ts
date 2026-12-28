@@ -1,200 +1,165 @@
 /**
- * Google Maps share-link validation and parsing.
+ * Read a Google Maps link that a person pasted.
  *
- * These helpers validate and extract information from Google Maps share URLs
- * without scraping, embedding, or requiring API keys. They are reference actions only.
- *
- * Supported URL patterns:
- * - https://www.google.com/maps/place/... (place URLs)
- * - https://www.google.com/maps/search/?api=1&query=... (search URLs)
- * - https://maps.app.goo.gl/... (short links)
- * - https://goo.gl/maps/... (legacy short links)
- *
- * These do NOT extract business details from Google's internal interface.
- * They only validate the URL structure and extract any explicitly encoded
- * query/coordinate information present in the URL itself.
+ * Only what is written in the link itself is read: the place name, the pin and
+ * the place's Google id. No Google page is loaded and no business details
+ * (address, phone, rating, reviews, photos, hours) are copied. Short links are
+ * expanded on the server by following redirects only (see backend/google-maps.ts).
  */
 
-const ALLOWED_HOSTS = new Set([
-  "www.google.com",
-  "google.com",
-  "maps.google.com",
-  "maps.app.goo.gl",
-  "goo.gl",
-]);
+const GOOGLE_HOST =
+  /^(www\.|maps\.)?google\.(com|com\.au|com\.bd|com\.my|com\.pk|com\.sa|com\.sg|co\.in|co\.jp|co\.uk|ae|ca|de|fr)$/;
+const MAX_LENGTH = 2000;
 
 export type GoogleMapsLinkType = "place" | "search" | "directions" | "short" | "unknown";
 
 export interface ParsedGoogleMapsLink {
   url: string;
   type: GoogleMapsLinkType;
-  /** Query or place name extracted from URL parameters (if present). */
+  /** Place name written in the link, if any. */
   query: string | null;
-  /** Latitude extracted from URL (if present). Not a verified business coordinate. */
+  /** Pin written in the link, if any. Not a verified coordinate. */
   latitude: number | null;
-  /** Longitude extracted from URL (if present). Not a verified business coordinate. */
   longitude: number | null;
-  /** Whether the URL is a valid Google Maps share link. */
+  /** Stable id for the same place pasted twice. */
+  key: string;
   valid: boolean;
-  /** Human-readable reason if invalid. */
   error: string | null;
 }
 
-/**
- * Validate that a string is a safe Google Maps share URL.
- * Returns null if the URL is invalid or potentially malicious.
- */
+function invalid(url: string, error: string): ParsedGoogleMapsLink {
+  return {
+    url,
+    type: "unknown",
+    query: null,
+    latitude: null,
+    longitude: null,
+    key: "",
+    valid: false,
+    error,
+  };
+}
+
+function decode(value: string): string {
+  const spaced = value.replace(/\+/g, " ");
+  try {
+    return decodeURIComponent(spaced);
+  } catch {
+    return spaced;
+  }
+}
+
+function pair(value: string | null | undefined): [number, number] | null {
+  const match = value?.replace(/\+/g, "").match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
+  return match ? inRange(Number(match[1]), Number(match[2])) : null;
+}
+
+function inRange(latitude: number, longitude: number): [number, number] | null {
+  return Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180 ? [latitude, longitude] : null;
+}
+
+/** A `q` value is often "Name, street, city". Keep the name only. */
+function nameFrom(value: string | null | undefined): string | null {
+  if (!value || pair(value)) return null;
+  const name = value.split(",")[0]?.trim();
+  return name ? name.slice(0, 200) : null;
+}
+
 export function validateGoogleMapsShareUrl(input: string): ParsedGoogleMapsLink {
   const trimmed = input.trim();
-  if (!trimmed) {
-    return {
-      url: "",
-      type: "unknown",
-      query: null,
-      latitude: null,
-      longitude: null,
-      valid: false,
-      error: "Please paste a Google Maps link.",
-    };
-  }
+  if (!trimmed) return invalid("", "Please paste a Google Maps link.");
+  if (trimmed.length > MAX_LENGTH) return invalid(trimmed, "That link is too long.");
 
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    return {
-      url: trimmed,
-      type: "unknown",
-      query: null,
-      latitude: null,
-      longitude: null,
-      valid: false,
-      error: "That does not look like a valid URL.",
-    };
+    return invalid(trimmed, "That does not look like a valid URL.");
   }
-
-  // Only allow HTTPS.
   if (parsed.protocol !== "https:") {
-    return {
-      url: trimmed,
-      type: "unknown",
-      query: null,
-      latitude: null,
-      longitude: null,
-      valid: false,
-      error: "Only HTTPS Google Maps links are accepted.",
-    };
+    return invalid(trimmed, "Only HTTPS Google Maps links are accepted.");
+  }
+  if (parsed.port || parsed.username || parsed.password) {
+    return invalid(trimmed, "That is not a recognized Google Maps link.");
   }
 
-  // Check host against allowlist.
   const host = parsed.hostname.toLowerCase();
-  if (!ALLOWED_HOSTS.has(host)) {
+  const path = parsed.pathname;
+  const short =
+    host === "maps.app.goo.gl" || (host === "goo.gl" && path.startsWith("/maps/"));
+  const isMaps =
+    GOOGLE_HOST.test(host) && (host.startsWith("maps.") || /^\/maps(\/|$)/.test(path));
+  if (!short && !isMaps) return invalid(trimmed, "That is not a recognized Google Maps link.");
+
+  if (short) {
     return {
       url: trimmed,
-      type: "unknown",
+      type: "short",
       query: null,
       latitude: null,
       longitude: null,
-      valid: false,
-      error: "That is not a recognized Google Maps link.",
+      key: `short:${host}${path}`,
+      valid: true,
+      error: null,
     };
   }
 
-  // Determine link type and extract info.
-  const path = parsed.pathname.toLowerCase();
+  const params = parsed.searchParams;
   let type: GoogleMapsLinkType = "unknown";
   let query: string | null = null;
-  let latitude: number | null = null;
-  let longitude: number | null = null;
 
-  // Short links: maps.app.goo.gl or goo.gl/maps
-  if (host === "maps.app.goo.gl" || (host === "goo.gl" && path.startsWith("/maps"))) {
-    type = "short";
-    // Short links don't encode coordinates directly; they redirect.
-    // We accept them as valid references only.
-  }
-  // Place URLs: /maps/place/...
-  else if (path.includes("/maps/place/")) {
+  const placeSegment = path.match(/\/maps\/place\/([^/]+)/)?.[1];
+  const searchSegment = path.match(/\/maps\/search\/([^/]+)/)?.[1];
+  if (placeSegment) {
     type = "place";
-    // Extract place name from path segment after /place/
-    const placeMatch = path.match(/\/maps\/place\/([^/]+)/);
-    if (placeMatch && placeMatch[1]) {
-      try {
-        query = decodeURIComponent(placeMatch[1].replace(/\+/g, " "));
-      } catch {
-        query = placeMatch[1];
-      }
-    }
-  }
-  // Search URLs: /maps/search/ or /maps/search/?api=1&query=...
-  else if (path.includes("/maps/search")) {
+    query = nameFrom(decode(placeSegment));
+  } else if (path.startsWith("/maps/search")) {
     type = "search";
-    const q = parsed.searchParams.get("query") ?? parsed.searchParams.get("q");
-    if (q) {
-      query = q;
-    }
-    // Try to extract coordinates from query if present (e.g., "40.7,-74.0")
-    if (q) {
-      const coordMatch = q.match(/^(-?\d+\.?\d*)\s*,\s*(-?\d+\.?\d*)$/);
-      if (coordMatch && coordMatch[1] && coordMatch[2]) {
-        latitude = parseFloat(coordMatch[1]);
-        longitude = parseFloat(coordMatch[2]);
-      }
-    }
-  }
-  // Directions URLs
-  else if (path.includes("/maps/dir")) {
+    query = nameFrom(params.get("query") ?? params.get("q") ?? decode(searchSegment ?? ""));
+  } else if (path.startsWith("/maps/dir")) {
     type = "directions";
-    const dest = parsed.searchParams.get("destination");
-    if (dest) query = dest;
-  }
-  // Center URLs: /maps/@lat,lng,zoom
-  else if (path.includes("/maps/@")) {
+    query = nameFrom(params.get("destination"));
+  } else if (path.includes("/@")) {
     type = "place";
-    const coordMatch = path.match(/\/maps\/@(-?\d+\.?\d*),(-?\d+\.?\d*)/);
-    if (coordMatch && coordMatch[1] && coordMatch[2]) {
-      latitude = parseFloat(coordMatch[1]);
-      longitude = parseFloat(coordMatch[2]);
-    }
+  } else {
+    query = nameFrom(params.get("q") ?? params.get("query"));
+    if (query || params.has("cid")) type = "place";
   }
 
-  // Also check for query param with coordinates in any URL type.
-  if (latitude === null) {
-    const ll = parsed.searchParams.get("ll") ?? parsed.searchParams.get("center");
-    if (ll) {
-      const coordMatch = ll.match(/^(-?\d+\.?\d*)\s*,\s*(-?\d+\.?\d*)$/);
-      if (coordMatch && coordMatch[1] && coordMatch[2]) {
-        latitude = parseFloat(coordMatch[1]);
-        longitude = parseFloat(coordMatch[2]);
-      }
-    }
-  }
+  // `!3d…!4d…` is the pin. `@lat,lng` is only where the screen was centred.
+  const whole = decode(path + parsed.search);
+  const pins = [...whole.matchAll(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/g)];
+  const pin = pins.at(-1);
+  const centre = whole.match(/\/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);
+  const found =
+    (pin ? inRange(Number(pin[1]), Number(pin[2])) : null) ??
+    (centre ? inRange(Number(centre[1]), Number(centre[2])) : null) ??
+    pair(params.get("q")) ??
+    pair(params.get("query")) ??
+    pair(params.get("ll")) ??
+    pair(params.get("destination")) ??
+    pair(searchSegment ? decodeURIComponent(searchSegment) : null);
 
-  // Validate coordinates if present.
-  if (latitude !== null && (latitude < -90 || latitude > 90)) {
-    latitude = null;
-    longitude = null;
-  }
-  if (longitude !== null && (longitude < -180 || longitude > 180)) {
-    latitude = null;
-    longitude = null;
-  }
+  const googleId =
+    whole.match(/!1s(0x[0-9a-f]+:0x[0-9a-f]+)/i)?.[1] ?? params.get("ftid") ?? params.get("cid");
+  const key = googleId
+    ? `id:${googleId.toLowerCase()}`
+    : query && found
+      ? `at:${query.toLowerCase()}@${found[0].toFixed(4)},${found[1].toFixed(4)}`
+      : `url:${trimmed}`;
 
   return {
     url: trimmed,
     type,
     query,
-    latitude,
-    longitude,
+    latitude: found?.[0] ?? null,
+    longitude: found?.[1] ?? null,
+    key: key.slice(0, 500),
     valid: true,
     error: null,
   };
 }
 
-/**
- * Build a Google Maps search URL from a query string.
- * Re-exported for convenience.
- */
 export function buildGoogleMapsSearchUrl(query: string): string {
   const trimmed = query.trim();
   if (!trimmed) return "https://www.google.com/maps";
