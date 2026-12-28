@@ -23,7 +23,13 @@ export interface ResolveResult {
   placeId: string;
   slug: string;
   status: ResolveStatus;
-  duplicateCandidates: Array<{ id: string; slug: string; name: string; distanceMeters: number; similarity: number }>;
+  duplicateCandidates: Array<{
+    id: string;
+    slug: string;
+    name: string;
+    distanceMeters: number;
+    similarity: number;
+  }>;
 }
 
 const EXACT_DISTANCE_METERS = 50;

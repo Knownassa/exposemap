@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      CI: true
+      TEST_DATABASE_URL: postgres://exposemap:exposemap@127.0.0.1:5432/exposemap_test
+    services:
+      postgres:
+        image: postgis/postgis:17-3.5-alpine
+        env:
+          POSTGRES_USER: exposemap
+          POSTGRES_PASSWORD: exposemap
+          POSTGRES_DB: exposemap_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U exposemap -d exposemap_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.2.0
+      - run: bun install --frozen-lockfile
+      - run: bun run db:test:migrate
+      - run: bun run lint
+        if: always()
+      - run: bunx tsc --noEmit
+        if: always()
+      - run: bun run test
+        if: always()
+      - run: bun run build
+        if: always()

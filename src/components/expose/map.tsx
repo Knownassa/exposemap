@@ -1,9 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type {
-  GeoJSONSource,
-  Map as MapInstance,
-  MapLayerMouseEvent,
-} from "maplibre-gl";
+import type { GeoJSONSource, Map as MapInstance, MapLayerMouseEvent } from "maplibre-gl";
 import type { CategoryId, Place } from "@/domain/types";
 import { Button } from "@/components/ui/button";
 import { MapPin, RotateCcw } from "lucide-react";
@@ -116,12 +112,7 @@ function ensurePlaceLayers(instance: MapInstance, collections: Place[]): void {
         "#176b52",
         "#176b52",
       ],
-      "circle-radius": [
-        "case",
-        ["boolean", ["feature-state", "selected"], false],
-        10,
-        7,
-      ],
+      "circle-radius": ["case", ["boolean", ["feature-state", "selected"], false], 10, 7],
       "circle-stroke-width": 1.5,
       "circle-stroke-color": "#ffffff",
     },
@@ -161,7 +152,7 @@ export default function PlaceMap({
     let timer: ReturnType<typeof setTimeout>;
     void (async () => {
       try {
-        const [lib, worker, style] = await Promise.all([
+        const [lib, worker] = await Promise.all([
           import("maplibre-gl"),
           import("maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url"),
         ]);
@@ -183,7 +174,7 @@ export default function PlaceMap({
         instance.addControl(new lib.ScaleControl(), "bottom-left");
         const installLayers = (attemptNo = 0) => {
           if (disposed || map.current !== instance) return;
-                      try {
+          try {
             ensurePlaceLayers(instance, placesRef.current);
             ensureUserLayer(instance);
           } catch (error) {
@@ -332,7 +323,7 @@ export default function PlaceMap({
   useEffect(() => {
     if (status !== "ready" || !map.current) return;
     const instance = map.current;
-    let disposed = false;
+    const disposed = false;
     // Set feature-state on the point layer to highlight selected place (GPU-accelerated).
     if (selectedId) {
       const selectedPlace = places.find((place) => place.id === selectedId);

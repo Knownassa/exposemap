@@ -26,8 +26,7 @@ let requestWindowStart = Date.now();
 
 function isAvailable(): boolean {
   return (
-    process.env["GEOAPIFY_ENABLED"] === "true" &&
-    Boolean(process.env["GEOAPIFY_API_KEY"]?.trim())
+    process.env["GEOAPIFY_ENABLED"] === "true" && Boolean(process.env["GEOAPIFY_API_KEY"]?.trim())
   );
 }
 
@@ -96,9 +95,7 @@ function mapFeature(feature: {
   const lon = Number(coords[0]);
   const lat = Number(coords[1]);
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
-  const categories = Array.isArray(props["categories"])
-    ? (props["categories"] as string[])
-    : [];
+  const categories = Array.isArray(props["categories"]) ? (props["categories"] as string[]) : [];
   return {
     id: String(props["place_id"] ?? props["osm_id"] ?? `${lat},${lon}`),
     name,
@@ -116,7 +113,10 @@ function mapFeature(feature: {
 
 export async function geoapifySearch(
   query: string,
-  options: { limit?: number; bbox?: { west: number; south: number; east: number; north: number } } = {},
+  options: {
+    limit?: number;
+    bbox?: { west: number; south: number; east: number; north: number };
+  } = {},
 ): Promise<GeoapifyPlace[]> {
   if (!isAvailable()) return [];
   if (!query.trim()) return [];
@@ -144,7 +144,14 @@ export async function geoapifySearch(
       if (!response.ok) return [];
       const data = (await response.json()) as { features?: unknown[] };
       const results = (data.features ?? [])
-        .map((f) => mapFeature(f as { properties?: Record<string, unknown>; geometry?: { coordinates?: [number, number] } }))
+        .map((f) =>
+          mapFeature(
+            f as {
+              properties?: Record<string, unknown>;
+              geometry?: { coordinates?: [number, number] };
+            },
+          ),
+        )
         .filter((p): p is GeoapifyPlace => p !== null);
       cacheSet(cacheKey, results);
       return results;
@@ -179,9 +186,17 @@ export async function geoapifyReverseGeocode(
     const response = await fetchWithTimeout(url);
     if (!response.ok) return null;
     const data = (await response.json()) as { features?: unknown[] };
-    const result = (data.features ?? [])
-      .map((f) => mapFeature(f as { properties?: Record<string, unknown>; geometry?: { coordinates?: [number, number] } }))
-      .find((p): p is GeoapifyPlace => p !== null) ?? null;
+    const result =
+      (data.features ?? [])
+        .map((f) =>
+          mapFeature(
+            f as {
+              properties?: Record<string, unknown>;
+              geometry?: { coordinates?: [number, number] };
+            },
+          ),
+        )
+        .find((p): p is GeoapifyPlace => p !== null) ?? null;
     cacheSet(cacheKey, result);
     return result;
   } catch {
@@ -211,7 +226,14 @@ export async function geoapifyAutocomplete(
     if (!response.ok) return [];
     const data = (await response.json()) as { features?: unknown[] };
     const results = (data.features ?? [])
-      .map((f) => mapFeature(f as { properties?: Record<string, unknown>; geometry?: { coordinates?: [number, number] } }))
+      .map((f) =>
+        mapFeature(
+          f as {
+            properties?: Record<string, unknown>;
+            geometry?: { coordinates?: [number, number] };
+          },
+        ),
+      )
       .filter((p): p is GeoapifyPlace => p !== null);
     cacheSet(cacheKey, results);
     return results;

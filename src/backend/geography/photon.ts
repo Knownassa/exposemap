@@ -50,7 +50,10 @@ async function fetchWithTimeout(url: string, ms: number): Promise<Response> {
  */
 export async function photonSearch(
   query: string,
-  opts: { limit?: number; bbox?: { west: number; south: number; east: number; north: number } } = {},
+  opts: {
+    limit?: number;
+    bbox?: { west: number; south: number; east: number; north: number };
+  } = {},
 ): Promise<PhotonResult[]> {
   if (!query.trim()) return [];
   const cacheKey = `${normalizeKey(query)}:${JSON.stringify(opts)}`;
@@ -62,7 +65,10 @@ export async function photonSearch(
     params.set("q", query);
     params.set("limit", String(opts.limit ?? 15));
     if (opts.bbox) {
-      params.set("bbox", `${opts.bbox.west},${opts.bbox.south},${opts.bbox.east},${opts.bbox.north}`);
+      params.set(
+        "bbox",
+        `${opts.bbox.west},${opts.bbox.south},${opts.bbox.east},${opts.bbox.north}`,
+      );
     }
     const url = `${PHOTON_BASE}/api/?${params.toString()}`;
     const res = await fetchWithTimeout(url, REQUEST_TIMEOUT);

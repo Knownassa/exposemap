@@ -41,7 +41,11 @@ describe("calculateReputationTimeline", () => {
   it("excludes pending and removed reviews", () => {
     const pending: Review = { ...review("p", 5, "2026-03-01T00:00:00.000Z"), status: "pending" };
     const removed: Review = { ...review("r", 1, "2026-03-02T00:00:00.000Z"), status: "removed" };
-    const timeline = calculateReputationTimeline([pending, removed, review("a", 3, "2026-01-01T00:00:00.000Z")]);
+    const timeline = calculateReputationTimeline([
+      pending,
+      removed,
+      review("a", 3, "2026-01-01T00:00:00.000Z"),
+    ]);
     expect(timeline).toHaveLength(1);
     expect(timeline[0]!.count).toBe(1);
   });
